@@ -123,6 +123,7 @@ func build_updater() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 16)
 	content.add_child(row)
+	row.visible = not updater.android
 	var channel_label := Label.new()
 	channel_label.text = "채널"
 	row.add_child(channel_label)
@@ -189,24 +190,24 @@ func refresh_update_ui() -> void:
 		TryUpdater.State.AVAILABLE:
 			action.text = "다운로드"
 		TryUpdater.State.READY:
-			action.text = "적용하고 다시 시작"
+			action.text = "설치" if updater.android else "적용하고 다시 시작"
 		_:
 			action.text = "다시 확인"
 	if is_instance_valid(update_button):
 		update_button.text = "새 버전" if updater.state in [TryUpdater.State.AVAILABLE, TryUpdater.State.READY] else "업데이트"
 
 func supports_automatic_updates() -> bool:
-	return OS.get_name() == "Windows" and not OS.has_feature("editor") and not test_mode
+	return (OS.get_name() == "Windows" or updater.android) and not OS.has_feature("editor") and not test_mode
 
 func can_apply_automatically() -> bool:
-	return supports_automatic_updates() and updater.automatic_updates and not updater.previous_apply_failed and updater.state == TryUpdater.State.READY and mode == Mode.MENU and not update_dialog.visible and not quit_dialog.visible
+	return supports_automatic_updates() and updater.automatic_updates and not updater.previous_apply_failed and updater.state == TryUpdater.State.READY and updater.should_prompt_automatically() and mode == Mode.MENU and not update_dialog.visible and not quit_dialog.visible
 
 func apply_update(manual: bool = false) -> void:
 	update_apply_queued = false
 	if updater.state != TryUpdater.State.READY or (not manual and not can_apply_automatically()): return
 	if not records.save():
 		updater.fail("기록을 저장하지 못했습니다. 저장 공간을 확인해 주세요.")
-	elif updater.launch_apply():
+	elif updater.launch_apply() and not updater.android:
 		get_tree().quit()
 
 func configure_input() -> void:
@@ -618,10 +619,10 @@ func show_menu() -> void:
 	var start := menu_action(slab, "시작", 28, start_run)
 	menu_action(slab, "기록", 169, show_records)
 	menu_action(slab, "종료", 310, quit_game)
-	if OS.get_name() == "Windows":
+	if OS.get_name() == "Windows" or updater.android:
 		update_button = button(overlay, "업데이트", Vector2(735, 472), Vector2(160, 36), show_updates)
 		refresh_update_ui()
-	version_label = text(overlay, "v" + str(ProjectSettings.get_setting("application/config/version")), Vector2(65, 508), Vector2(180, 18), 10, MUTED)
+	version_label = text(overlay, "v" + updater.current_version, Vector2(65, 508), Vector2(180, 18), 10, MUTED)
 	layout_screen()
 	start.grab_focus()
 	if not records.last_error.is_empty():

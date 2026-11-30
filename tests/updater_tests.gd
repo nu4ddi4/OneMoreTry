@@ -24,6 +24,13 @@ func check(value: bool, description: String) -> void:
 func metadata(version: String = "0.3.0") -> Dictionary:
 	return {"tag_name": "v" + version, "draft": false, "prerelease": version.ends_with("-beta"), "assets": [{"name": "OneMoreTry-v%s-Windows-x64.zip" % version, "digest": "sha256:" + PAYLOAD.sha256_text(), "size": PAYLOAD.to_utf8_buffer().size(), "browser_download_url": "https://untrusted.invalid/payload.exe"}]}
 
+func android_metadata(preview: int) -> Dictionary:
+	var entry := metadata()
+	entry.tag_name = "android-v0.8.1-preview.%d" % preview
+	entry.prerelease = true
+	entry.assets[0].name = "OneMoreTry-0.8.1-Android-arm64-preview.%d.apk" % preview
+	return entry
+
 func wait_for_request() -> void:
 	var deadline := Time.get_ticks_msec() + 5000
 	while updater.state in [Updater.State.CHECKING, Updater.State.DOWNLOADING] and Time.get_ticks_msec() < deadline:
@@ -79,6 +86,17 @@ func run() -> void:
 	check(Updater.select_release(metadata("0.5.0-beta"), "0.5.0", "beta").is_empty(), "Channel switch cannot select same-core beta over stable")
 	check(not Updater.select_release(metadata("0.5.0"), "0.5.0-beta", "stable").is_empty(), "Channel switch may promote same-core beta to stable")
 	check(Updater.select_release(metadata("0.5.0"), "0.4.0", "beta").is_empty(), "Beta channel does not receive stable releases")
+	var apk := android_metadata(10)
+	var draft_apk := android_metadata(11)
+	draft_apk.draft = true
+	var bad_apk := android_metadata(12)
+	bad_apk.assets[0].digest = null
+	var apk_update := Updater.select_android_release([apk, metadata("1.0.0"), draft_apk, bad_apk, android_metadata(2)], "0.8.1-preview.1")
+	check(apk_update.get("version") == "0.8.1-preview.10", "Android selects the numeric preview, ignoring desktop releases, drafts and unverified APKs")
+	check(apk_update.get("url") == Updater.DOWNLOAD_BASE + "android-v0.8.1-preview.10/OneMoreTry-0.8.1-Android-arm64-preview.10.apk", "Android downloads the expected APK from the fixed repository")
+	check(Updater.select_android_release([apk], "0.8.1-preview.10").is_empty(), "Android rejects the installed preview")
+	check(Updater.select_android_release([apk], "0.8.1-preview.11").is_empty(), "Android rejects downgrades")
+	check(Updater.select_release([apk], "0.8.0", "beta").is_empty(), "Windows beta never selects an Android preview")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_update_settings.cfg"))
 	updater = Updater.new(true)
 	root.add_child(updater)

@@ -6,11 +6,14 @@ signal changed
 const REPOSITORY := "nu4ddi4/OneMoreTry"
 const LATEST_URL := "https://api.github.com/repos/" + REPOSITORY + "/releases/latest"
 const BETA_URL := "https://api.github.com/repos/" + REPOSITORY + "/releases?per_page=100"
+const ANDROID_TAG_PREFIX := "android-v"
 const DOWNLOAD_BASE := "https://github.com/" + REPOSITORY + "/releases/download/"
 const MAX_PACKAGE_SIZE := 256 * 1024 * 1024
 const CACHE_DIR := "user://updates"
 enum State { IDLE, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, READY, APPLYING, FAILED }
 
+var android := OS.get_name() == "Android"
+var android_prompted_version := ""
 var state := State.IDLE
 var message := "업데이트"
 var current_version: String = ProjectSettings.get_setting("application/config/version", "0.0.0")
@@ -26,6 +29,9 @@ var settings_path: String
 
 func _init(test_mode: bool = false) -> void:
 	settings_path = "user://test_update_settings.cfg" if test_mode else "user://update_settings.cfg"
+	if android:
+		settings_path = "user://test_android_update_settings.cfg" if test_mode else "user://android_update_settings.cfg"
+		current_version = ProjectSettings.get_setting("application/config/android_update_version", "")
 
 func _ready() -> void:
 	var settings := ConfigFile.new()
@@ -35,7 +41,10 @@ func _ready() -> void:
 			channel = saved
 		var automatic = settings.get_value("updates", "automatic", true)
 		if automatic is bool: automatic_updates = automatic
-	read_apply_result()
+		var prompted = settings.get_value("updates", "prompted_version", "")
+		if prompted is String: android_prompted_version = prompted
+	if not android:
+		read_apply_result()
 	request = HTTPRequest.new()
 	request.use_threads = true
 	request.max_redirects = 5
@@ -53,6 +62,9 @@ static func version_parts(value: String) -> PackedInt64Array:
 static func is_newer(candidate: String, installed: String) -> bool:
 	var next := version_parts(candidate)
 	var previous := version_parts(installed)
+	return newer_parts(next, previous)
+
+static func newer_parts(next: PackedInt64Array, previous: PackedInt64Array) -> bool:
 	if next.is_empty() or previous.is_empty():
 		return false
 	for i in 4:
@@ -90,6 +102,37 @@ static func select_release(data: Variant, installed: String, selected_channel: S
 		return {}
 	var tag := "v" + version
 	var filename: String = "OneMoreTry-%s-Windows-x64.zip" % tag
+	return release_asset(data, tag, version, filename)
+
+static func android_version_parts(value: String) -> PackedInt64Array:
+	var pattern := RegEx.new()
+	pattern.compile("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})-preview\\.([1-9][0-9]{0,8})$")
+	var found := pattern.search(value)
+	if found == null:
+		return PackedInt64Array()
+	return PackedInt64Array([int(found.get_string(1)), int(found.get_string(2)), int(found.get_string(3)), int(found.get_string(4))])
+
+static func select_android_release(data: Array, installed: String) -> Dictionary:
+	var best: Dictionary = {}
+	var best_parts := android_version_parts(installed)
+	for entry in data:
+		if not entry is Dictionary or entry.get("draft") != false or entry.get("prerelease") != true:
+			continue
+		var tag = entry.get("tag_name")
+		if not tag is String or not tag.begins_with(ANDROID_TAG_PREFIX):
+			continue
+		var version: String = tag.trim_prefix(ANDROID_TAG_PREFIX)
+		var parts := android_version_parts(version)
+		if not newer_parts(parts, best_parts):
+			continue
+		var filename := "OneMoreTry-%s-Android-arm64-preview.%d.apk" % [version.get_slice("-preview.", 0), parts[3]]
+		var candidate := release_asset(entry, tag, version, filename)
+		if not candidate.is_empty():
+			best = candidate
+			best_parts = parts
+	return best
+
+static func release_asset(data: Dictionary, tag: String, version: String, filename: String) -> Dictionary:
 	var assets = data.get("assets")
 	if not assets is Array:
 		return {}
@@ -106,11 +149,11 @@ static func select_release(data: Variant, installed: String, selected_channel: S
 		if not (byte_count is int or byte_count is float) or byte_count < 1 or byte_count > MAX_PACKAGE_SIZE or byte_count != int(byte_count):
 			continue
 		# Construct the URL ourselves. Release metadata cannot redirect us to another repository.
-		return {"version": tag.substr(1), "filename": filename, "sha256": checksum, "size": int(byte_count), "url": DOWNLOAD_BASE + tag + "/" + filename}
+		return {"version": version, "filename": filename, "sha256": checksum, "size": int(byte_count), "url": DOWNLOAD_BASE + tag + "/" + filename}
 	return {}
 
 func feed_url() -> String:
-	return BETA_URL if channel == "beta" else LATEST_URL
+	return BETA_URL if android or channel == "beta" else LATEST_URL
 
 func set_channel(value: String) -> bool:
 	if value not in ["stable", "beta"]:
@@ -156,7 +199,7 @@ func download_update() -> void:
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR)) != OK:
 		fail("파일을 저장하지 못했습니다. 저장 공간을 확인해 주세요.")
 		return
-	package_path = CACHE_DIR.path_join(release.filename)
+	package_path = CACHE_DIR.path_join("android-update.apk" if android else str(release.filename))
 	remove_partial()
 	if verify_package(package_path):
 		mark_ready()
@@ -190,15 +233,21 @@ func _completed(result: int, response_code: int, _headers: PackedStringArray, bo
 		var parser := JSON.new()
 		var parse_error := parser.parse(body.get_string_from_utf8())
 		var data = parser.data if parse_error == OK else null
-		if (channel == "stable" and (not data is Dictionary or not data.get("tag_name") is String or version_parts(str(data.get("tag_name")).trim_prefix("v")).is_empty())) or (channel == "beta" and not data is Array):
-			fail("업데이트를 확인하지 못했습니다.")
-			return
-		release = select_release(data, current_version, channel)
+		if android:
+			if not data is Array:
+				fail("업데이트를 확인하지 못했습니다.")
+				return
+			release = select_android_release(data, current_version)
+		else:
+			if (channel == "stable" and (not data is Dictionary or not data.get("tag_name") is String or version_parts(str(data.get("tag_name")).trim_prefix("v")).is_empty())) or (channel == "beta" and not data is Array):
+				fail("업데이트를 확인하지 못했습니다.")
+				return
+			release = select_release(data, current_version, channel)
 		if not release.is_empty():
 			set_status(State.AVAILABLE, "v%s 업데이트" % release.version)
 			if automatic_download:
 				download_update()
-		elif is_newer(newest_version(data, channel), current_version):
+		elif not android and is_newer(newest_version(data, channel), current_version):
 			fail("나중에 다시 확인해 주세요.")
 		else:
 			set_status(State.CURRENT, "업데이트가 없습니다. (v%s)" % current_version)
@@ -216,7 +265,28 @@ func _completed(result: int, response_code: int, _headers: PackedStringArray, bo
 	mark_ready()
 
 func mark_ready() -> void:
-	set_status(State.READY, "v%s 업데이트 준비 완료\n적용 후 다시 시작합니다." % release.version)
+	var ready := "v%s 업데이트 준비 완료" % release.version
+	set_status(State.READY, ready if android else ready + "\n적용 후 다시 시작합니다.")
+
+func should_prompt_automatically() -> bool:
+	return not android or android_prompted_version != release.get("version", "")
+
+func launch_android_install() -> bool:
+	if not verify_package(package_path):
+		fail("파일이 변경되었습니다. 다시 다운로드해 주세요.")
+		return false
+	var error := OS.shell_open(ProjectSettings.globalize_path(package_path))
+	if error != OK:
+		fail("설치를 열지 못했습니다. 다시 시도해 주세요.")
+		return false
+	# If the user cancels the system installer, keep manual retry available.
+	android_prompted_version = release.version
+	var settings := ConfigFile.new()
+	settings.load(settings_path)
+	settings.set_value("updates", "prompted_version", android_prompted_version)
+	if settings.save(settings_path) != OK:
+		push_warning("Unable to store the Android install prompt version.")
+	return true
 
 func verify_package(path: String) -> bool:
 	if release.is_empty():
@@ -291,7 +361,12 @@ func prepare_apply() -> String:
 	return job_dir
 
 func launch_apply() -> bool:
-	if state != State.READY or OS.get_name() != "Windows": return false
+	if state != State.READY:
+		return false
+	if android:
+		return launch_android_install()
+	if OS.get_name() != "Windows":
+		return false
 	var job_dir := prepare_apply()
 	if job_dir.is_empty(): return false
 	if OS.create_process(job_dir.path_join("OneMoreTry.Update.exe"),[job_dir.path_join("handoff.json")]) <= 0:

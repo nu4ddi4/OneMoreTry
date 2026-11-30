@@ -7,6 +7,7 @@ run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 config/icon="res://assets/icon.svg"
 config/version="0.8.1"
+config/android_update_version="0.8.1-preview.2"
 config/release_channel="stable"
 
 [display]
