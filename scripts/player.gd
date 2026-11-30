@@ -51,7 +51,10 @@ func launch(speed: float = JUMP_SPEED) -> void:
 	velocity.y = speed
 	coyote = 0
 	jump_buffer = 0
-	jump_cut_available = speed == JUMP_SPEED
+	# Only a jump whose key is still held may be cut on release. A buffered or
+	# coyote jump carries a tap that was already released, so arming the cut here
+	# would shrink it on its own launch frame (17.9 px instead of 86.7 px).
+	jump_cut_available = speed == JUMP_SPEED and Input.is_action_pressed("jump")
 	floor_snap_length = 0
 	carrier = null
 	jumped.emit()
