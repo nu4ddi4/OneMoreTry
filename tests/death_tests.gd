@@ -170,6 +170,22 @@ func run() -> void:
 	await ticks(30)
 	check(game.particles.is_empty(), "No chunk survives into the retried run")
 
+	# --- inspector travel sweeps a burst that is still on screen ---
+	await fresh_run(Vector2(600, 416))
+	game.player.die("hazard")
+	check(not game.particles.is_empty(), "A burst is on screen before tools travel")
+	var tools: TryInspector = game.inspector
+	var hotkey := InputEventKey.new()
+	hotkey.keycode = KEY_F8
+	hotkey.pressed = true
+	hotkey.ctrl_pressed = true
+	hotkey.shift_pressed = true
+	tools._input(hotkey)
+	check(tools.active and tools.is_open(), "The inspection panel opens for the travel check")
+	tools.teleport(Vector2(TryCourse.origin(24) + 120, 416))
+	check(game.particles.is_empty() and game.death_flash == 0.0, "Tools travel clears the death burst")
+	tools.close_panel()
+
 	# --- ordinary bursts keep their old, chunk-free look ---
 	game.burst(Vector2(600, 400), Art.CREAM, 8)
 	check(game.particles.size() == 8, "Plain bursts still emit their requested count")
@@ -185,5 +201,6 @@ func run() -> void:
 	game.queue_free()
 	await process_frame
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://death-test-records.json"))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_inspection_records.json"))
 	print("\nDeath burst: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)

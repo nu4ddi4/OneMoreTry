@@ -171,6 +171,7 @@ func set_flying(value: bool) -> void:
 	game.player.alive = true
 	if not value:
 		game.player.respawn(game.player.position)
+		game.clear_death_burst()
 	apply_flags()
 	if is_open():
 		game.mode = game.Mode.PAUSED
@@ -207,6 +208,7 @@ func teleport(target: Vector2, reset_encounters: bool = false, anchor: bool = fa
 	if reset_encounters:
 		for encounter in game.traps: encounter.reset()
 	game.player.respawn(target)
+	game.clear_death_burst()
 	game.respawn_timer = 0
 	game.shake = 0
 	game.camera.offset = Vector2.ZERO

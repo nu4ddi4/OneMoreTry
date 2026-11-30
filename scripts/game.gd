@@ -280,8 +280,7 @@ func start_run() -> void:
 	run_deaths = 0
 	respawn_timer = 0
 	secret_collected = false
-	particles.clear()
-	death_flash = 0
+	clear_death_burst()
 	records.data.attempts += 1
 	save_records()
 	for trap in traps:
@@ -464,8 +463,7 @@ func death_burst(reason: String) -> void:
 		})
 
 func respawn() -> void:
-	particles.clear()
-	death_flash = 0
+	clear_death_burst()
 	shake = 0
 	camera.offset = Vector2.ZERO
 	for trap in traps:
@@ -475,6 +473,11 @@ func respawn() -> void:
 	camera.position.x = camera_x(spawn_point.x + 130)
 	if inspector != null:
 		inspector.after_respawn()
+
+# Death debris must never survive a reset, whichever path performed it.
+func clear_death_burst() -> void:
+	particles.clear()
+	death_flash = 0
 
 func activate_checkpoint(index: int) -> void:
 	checkpoint_index = index
