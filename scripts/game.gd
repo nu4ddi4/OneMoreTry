@@ -35,6 +35,8 @@ var secret_collected := false
 var respawn_timer := 0.0
 var shake := 0.0
 var particles: Array[Dictionary] = []
+var death_flash := 0.0
+var death_flash_at := Vector2.ZERO
 var celebration_clock := 0.0
 var font: Font
 var ui: Control
@@ -279,6 +281,7 @@ func start_run() -> void:
 	respawn_timer = 0
 	secret_collected = false
 	particles.clear()
+	death_flash = 0
 	records.data.attempts += 1
 	save_records()
 	for trap in traps:
@@ -328,11 +331,19 @@ func _process(delta: float) -> void:
 		return
 	shake = move_toward(shake, 0.0, delta * 24)
 	camera.offset = Vector2(sin(Time.get_ticks_msec() * 0.11), cos(Time.get_ticks_msec() * 0.09)) * shake
+	death_flash = maxf(0.0, death_flash - delta)
 	for i in range(particles.size() - 1, -1, -1):
-		particles[i].life -= delta
-		particles[i].velocity.y += 420 * delta
-		particles[i].position += particles[i].velocity * delta
-		if particles[i].life <= 0:
+		var particle := particles[i]
+		particle.life -= delta
+		particle.velocity.y += float(particle.get("gravity", 420.0)) * delta
+		particle.velocity *= maxf(0.0, 1.0 - float(particle.get("drag", 0.0)) * delta)
+		particle.position += particle.velocity * delta
+		if particle.has("spin"):
+			particle.spin = float(particle.spin) + float(particle.spin_speed) * delta
+		if particle.has("min_size"):
+			var age := clampf(1.0 - float(particle.life) / maxf(0.001, float(particle.max_life)), 0.0, 1.0)
+			particle.size = maxf(float(particle.min_size), snappedf(lerpf(float(particle.start_size), float(particle.min_size), age), Art.DOT))
+		if particle.life <= 0:
 			particles.remove_at(i)
 	if mode == Mode.CLEAR:
 		celebration_clock += delta
@@ -395,10 +406,66 @@ func on_death(reason: String) -> void:
 	respawn_timer = 0.20 if reason == "fall" else 0.38
 	shake = 4.0
 	sound.effect("death")
-	burst(player.position + Vector2(0, -16), GOLD, 18, Vector2(0.16, 0.28))
+	death_burst(reason)
+
+# The traveler breaks into tumbling pixel chunks. The burst is authored per death
+# kind so a pit death is still readable in the short window before the respawn.
+func death_burst(reason: String) -> void:
+	var pit := reason == "fall"
+	var at := Vector2(player.position.x, minf(player.position.y, TryPlayer.FALL_LIMIT) - 18)
+	death_flash_at = at
+	death_flash = 0.06
+	# A pit death happens on the bottom edge, so those chunks are thrown upwards
+	# to stay inside the 960x540 frame for the whole retry window.
+	var arc := Vector2(PI + 0.30, TAU - 0.30) if pit else Vector2(0.0, TAU)
+	var life_range := Vector2(0.11, 0.18) if pit else Vector2(0.24, 0.36)
+	var count := 24 if pit else 28
+	var sizes := [4.0, 4.0, 6.0, 6.0, 8.0, 10.0] if pit else [4.0, 6.0, 8.0, 6.0, 10.0, 8.0, 12.0, 6.0, 14.0]
+	# A few heavy core pieces stay close so the burst reads as the body itself
+	# breaking apart rather than a hollow ring of dust.
+	var core := [12.0, 10.0] if pit else [16.0, 12.0, 14.0]
+	for index in core.size():
+		var angle := randf_range(arc.x, arc.y)
+		var speed := randf_range(40.0, 110.0)
+		var life := randf_range(life_range.x, life_range.y) * 1.05
+		particles.append({
+			"position": at + Vector2(randf_range(-6, 6), randf_range(-12, 4)),
+			"velocity": Vector2(cos(angle), sin(angle)) * speed + (Vector2(0, -60) if pit else Vector2(0, -20)),
+			"life": life, "max_life": life,
+			"color": Art.TRAVELER_PALETTE[index % Art.TRAVELER_PALETTE.size()],
+			"size": float(core[index]), "start_size": float(core[index]), "min_size": Art.DOT,
+			"spin": randf() * TAU, "spin_speed": randf_range(-9.0, 9.0),
+			"gravity": randf_range(420.0, 760.0), "drag": randf_range(0.9, 1.8),
+		})
+	for index in count:
+		var angle := arc.x + (arc.y - arc.x) * (float(index) + randf_range(-0.35, 0.35)) / float(count)
+		var speed := randf_range(150.0, 380.0) if pit else randf_range(140.0, 520.0)
+		var size: float = sizes[index % sizes.size()]
+		var life := randf_range(life_range.x, life_range.y)
+		particles.append({
+			"position": at + Vector2(randf_range(-8, 8), randf_range(-14, 6)),
+			"velocity": Vector2(cos(angle), sin(angle)) * speed + (Vector2(0, -60) if pit else Vector2.ZERO),
+			"life": life, "max_life": life,
+			"color": Art.TRAVELER_PALETTE[index % Art.TRAVELER_PALETTE.size()],
+			"size": size, "start_size": size, "min_size": Art.DOT,
+			"spin": randf() * TAU, "spin_speed": randf_range(-13.0, 13.0),
+			"gravity": randf_range(380.0, 760.0), "drag": randf_range(0.55, 1.6),
+		})
+	# Bright sparks carry the pop outward past the body-sized chunks.
+	for index in 4:
+		var angle := randf_range(arc.x, arc.y)
+		var life := randf_range(0.08, 0.14)
+		particles.append({
+			"position": at, "velocity": Vector2(cos(angle), sin(angle)) * randf_range(320.0, 480.0),
+			"life": life, "max_life": life, "color": Art.CUTTING_EDGE,
+			"size": Art.DOT, "start_size": Art.DOT, "min_size": Art.DOT,
+			"spin": randf() * TAU, "spin_speed": randf_range(-20.0, 20.0),
+			"gravity": 280.0, "drag": 1.6,
+		})
 
 func respawn() -> void:
 	particles.clear()
+	death_flash = 0
 	shake = 0
 	camera.offset = Vector2.ZERO
 	for trap in traps:
@@ -476,10 +543,25 @@ func burst(at: Vector2, color: Color, count: int, lifetime: Vector2 = Vector2(0.
 			"life": randf_range(lifetime.x, lifetime.y), "color": color, "size": randi_range(1, 2) * Art.DOT})
 
 func _draw() -> void:
+	if death_flash > 0:
+		var flash := Color(Art.CREAM, minf(1.0, death_flash * 18.0))
+		var center := Art.snap(death_flash_at)
+		# A body-sized star stands in for the vanished traveler for a few frames.
+		var blocks := [[Vector2(-4, -6), 10.0], [Vector2(-16, -4), 8.0], [Vector2(8, -4), 8.0],
+			[Vector2(-4, -20), 8.0], [Vector2(-4, 4), 8.0], [Vector2(-14, -16), 6.0],
+			[Vector2(8, -16), 6.0], [Vector2(-14, 6), 6.0], [Vector2(8, 6), 6.0]]
+		for block in blocks:
+			draw_rect(Rect2(center + block[0], Vector2.ONE * block[1]), flash)
 	for p in particles:
 		var color: Color = p.color
 		color.a = minf(1, p.life * 8)
-		draw_rect(Rect2(Art.snap(p.position), Vector2.ONE * p.size), color)
+		var width := float(p.size)
+		var height := float(p.size)
+		# A tumbling chip reads as rotating while every edge stays on the pixel grid.
+		if p.has("spin"):
+			width = maxf(Art.DOT, snappedf(width * (0.4 + 0.6 * absf(cos(float(p.spin)))), Art.DOT))
+			height = maxf(Art.DOT, snappedf(height * (0.4 + 0.6 * absf(sin(float(p.spin)))), Art.DOT))
+		draw_rect(Rect2(Art.snap(p.position), Vector2(width, height)), color)
 
 func dialog_theme() -> Theme:
 	var theme := Theme.new()

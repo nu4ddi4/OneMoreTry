@@ -28,6 +28,7 @@ Godot에서 `project.godot`을 열고 F6이 아닌 F5로 메인 씬을 실행합
 ```bash
 godot --headless --editor --import --quit
 godot --headless --fixed-fps 120 --script tests/run_tests.gd -- --test
+godot --headless --fixed-fps 120 --script tests/death_tests.gd -- --test
 godot --headless --fixed-fps 120 --script tests/course_tests.gd -- --test
 godot --headless --fixed-fps 120 --script tests/gameplay_revision_tests.gd -- --test
 godot --headless --fixed-fps 120 --script tests/fairness_tests.gd -- --test
