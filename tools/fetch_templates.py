@@ -14,11 +14,12 @@ URL = f"https://github.com/godotengine/godot-builds/releases/download/{VERSION}-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform", choices=("windows", "linux"), default="windows")
+    parser.add_argument("--platform", choices=("windows", "linux", "android"), default="windows")
     args = parser.parse_args()
     filenames = {
         "windows": {"templates/windows_release_x86_64.exe", "templates/windows_debug_x86_64.exe"},
         "linux": {"templates/linux_release.x86_64", "templates/linux_debug.x86_64"},
+        "android": {"templates/android_release.apk", "templates/android_debug.apk"},
     }[args.platform]
     with urllib.request.urlopen(urllib.request.Request(URL, method="HEAD")) as response:
         url = response.url

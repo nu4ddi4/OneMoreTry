@@ -2,6 +2,8 @@
 
 **[Windows 다운로드](https://github.com/nu4ddi4/OneMoreTry/releases/latest)**
 
+[Android APK 프리뷰](https://github.com/nu4ddi4/OneMoreTry/releases/tag/android-v0.8.1-preview.1) · [Android 조작과 빌드](docs/ANDROID_PLAN.md)
+
 ![타이틀 화면](docs/images/title.png)
 
 ## 실행

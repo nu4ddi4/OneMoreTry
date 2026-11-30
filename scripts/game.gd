@@ -9,6 +9,7 @@ const RecordsScript = preload("res://scripts/records.gd")
 const SoundScript = preload("res://scripts/sound.gd")
 const UpdaterScript = preload("res://scripts/updater.gd")
 const InspectorScript = preload("res://scripts/inspection.gd")
+const TouchControls = preload("res://scripts/touch_controls.gd")
 const Art = preload("res://scripts/pixel_art.gd")
 const INK := Art.INK
 const CREAM := Art.CREAM
@@ -20,7 +21,12 @@ const CURSOR_ART = preload("res://assets/art/brass_cursor.png")
 const DESIGN_SIZE := Vector2(960, 540)
 
 enum Mode { MENU, PLAYING, PAUSED, CLEAR, RECORDS }
-var mode: Mode = Mode.MENU
+var touch_controls: TouchControls
+var mode: Mode = Mode.MENU:
+	set(value):
+		mode = value
+		if is_instance_valid(touch_controls):
+			touch_controls.visible = mode == Mode.PLAYING
 var player: TryPlayer
 var world: TryWorld
 var camera: Camera2D
@@ -99,6 +105,8 @@ func _ready() -> void:
 		if mode == Mode.PLAYING and not test_mode:
 			pause_game())
 	get_tree().auto_accept_quit = false
+	if OS.get_name() == "Android":
+		get_tree().quit_on_go_back = false
 
 func build_updater() -> void:
 	updater = UpdaterScript.new(test_mode)
@@ -330,15 +338,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mode == Mode.RECORDS:
 			show_menu()
 	elif event.is_action_pressed("retry") and mode == Mode.PLAYING:
-		if player.alive:
-			player.die("retry")
-		respawn_timer = 0.0
+		retry_run()
 	elif event.is_action_pressed("jump") and mode == Mode.MENU:
 		start_run()
+
+func retry_run() -> void:
+	if player.alive:
+		player.die("retry")
+	respawn_timer = 0.0
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		quit_game()
+	elif what == NOTIFICATION_APPLICATION_PAUSED and OS.get_name() == "Android" and mode == Mode.PLAYING:
+		pause_game()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and OS.get_name() == "Android":
+		match mode:
+			Mode.PLAYING: pause_game()
+			Mode.PAUSED, Mode.RECORDS, Mode.CLEAR: show_menu()
+			Mode.MENU: quit_game()
 
 func on_death(_reason: String) -> void:
 	run_deaths += 1
@@ -402,6 +420,8 @@ func layout_screen() -> void:
 	ui.size = DESIGN_SIZE
 	hud.position = -ui.position
 	hud.size = visible_size
+	if is_instance_valid(touch_controls):
+		touch_controls.arrange(Rect2(Vector2.ZERO, visible_size))
 	toast_label.position.y = 64 - ui.position.y
 	if is_instance_valid(version_label):
 		version_label.position = Vector2(65, visible_size.y - 32) - ui.position
@@ -552,6 +572,18 @@ func build_ui() -> void:
 	overlay = Control.new()
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(overlay)
+	if OS.get_name() == "Android":
+		touch_controls = TouchControls.new()
+		touch_controls.font = font
+		touch_controls.hide()
+		layer.add_child(touch_controls)
+		touch_controls.add_control(&"move_left", "", TouchControls.ARROW_SIZE, Vector2.LEFT)
+		touch_controls.add_control(&"move_right", "", TouchControls.ARROW_SIZE, Vector2.RIGHT)
+		touch_controls.add_control(&"climb_up", "", TouchControls.ARROW_SIZE, Vector2.UP)
+		touch_controls.add_control(&"climb_down", "", TouchControls.ARROW_SIZE, Vector2.DOWN)
+		touch_controls.add_control(&"jump", "점프", TouchControls.JUMP_SIZE)
+		touch_controls.add_control(&"", "다시하기", TouchControls.MENU_SIZE).pressed.connect(retry_run)
+		touch_controls.add_control(&"", "일시정지", TouchControls.MENU_SIZE).pressed.connect(pause_game)
 
 func clear_overlay() -> void:
 	for child in overlay.get_children():
@@ -617,8 +649,9 @@ func pause_game() -> void:
 		apply_audio_settings()
 		save_records()
 		pause_game())
-	text(card, "A / D  이동   SPACE  점프   W / S  오르내리기", Vector2(30, 252), Vector2(360, 20), 11, MUTED)
-	text(card, "ESC  계속   R  다시하기   M  음소거   F11  전체 화면", Vector2(30, 276), Vector2(360, 20), 11, MUTED)
+	if OS.get_name() != "Android":
+		text(card, "A / D  이동   SPACE  점프   W / S  오르내리기", Vector2(30, 252), Vector2(360, 20), 11, MUTED)
+		text(card, "ESC  계속   R  다시하기   M  음소거   F11  전체 화면", Vector2(30, 276), Vector2(360, 20), 11, MUTED)
 	resume.grab_focus()
 
 func resume_game() -> void:
