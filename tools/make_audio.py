@@ -50,8 +50,6 @@ def main():
     save("death", tone(460, 0.13, 0.35, -270) + tone(170, 0.16, 0.3, -100))
     save("checkpoint", sequence([523, 659, 784, 1047], 0.08))
     save("crumble", tone(90, 0.08, 0.3, -40))
-    save("warning", sequence([740, 0, 740], 0.055))
-    save("trap", tone(130, 0.14, 0.3, 260))
     save("clear", sequence([523, 659, 784, 1047, 784, 1047, 1319, 1568], 0.13))
     save("secret", sequence([1047, 1319, 1568, 2093], 0.10))
     save("click", tone(600, 0.045, 0.2, 180))
