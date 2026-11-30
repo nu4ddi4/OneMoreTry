@@ -182,8 +182,11 @@ func run() -> void:
 	hotkey.shift_pressed = true
 	tools._input(hotkey)
 	check(tools.active and tools.is_open(), "The inspection panel opens for the travel check")
+	tools.set_flying(true)
+	check(game.player.alive and game.player.visible, "Flight brings back a body the death hid")
 	tools.teleport(Vector2(TryCourse.origin(24) + 120, 416))
 	check(game.particles.is_empty() and game.death_flash == 0.0, "Tools travel clears the death burst")
+	tools.set_flying(false)
 	tools.close_panel()
 
 	# --- ordinary bursts keep their old, chunk-free look ---

@@ -169,6 +169,9 @@ func set_flying(value: bool) -> void:
 	game.player.carrier = null
 	game.player.velocity = Vector2.ZERO
 	game.player.alive = true
+	# Flight must also bring back a body that a death already hid.
+	game.player.show()
+	game.player.queue_redraw()
 	if not value:
 		game.player.respawn(game.player.position)
 		game.clear_death_burst()
