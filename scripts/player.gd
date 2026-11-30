@@ -166,8 +166,9 @@ func die(reason: String) -> void:
 	detach_chain()
 	carrier = null
 	velocity = Vector2.ZERO
+	# The body leaves the screen at once; the death burst owns the moment.
+	hide()
 	died.emit(reason)
-	queue_redraw()
 
 func respawn(at: Vector2) -> void:
 	detach_chain()
@@ -185,6 +186,7 @@ func respawn(at: Vector2) -> void:
 	alive = true
 	was_grounded = false
 	land_squash = 0.25
+	show()
 	queue_redraw()
 
 func hitbox() -> Rect2:

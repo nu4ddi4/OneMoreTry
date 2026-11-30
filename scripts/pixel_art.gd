@@ -23,6 +23,10 @@ const NEAR := Color("#986f47")
 const NIGHT_FAR := Color("#b48855")
 const NIGHT_MID := Color("#a1764c")
 const NIGHT_NEAR := Color("#886440")
+const TRAVELER_MID := Color("#b18349")
+const TRAVELER_DARK := Color("#665039")
+# The colors the traveler is actually made of, from dark outlines to bright sparks.
+const TRAVELER_PALETTE := [INK, TRAVELER_MID, BRASS, INK, TRAVELER_DARK, GRASS_LIGHT, CREAM, ORANGE]
 
 static func snap(point: Vector2) -> Vector2:
 	return point.snapped(Vector2.ONE * DOT)
