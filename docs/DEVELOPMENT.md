@@ -35,6 +35,7 @@ godot --headless --fixed-fps 120 --script tests/elements_tests.gd -- --test
 godot --headless --fixed-fps 120 --script tests/movement_scope_tests.gd -- --test
 godot --headless --fixed-fps 120 --script tests/auto_update_tests.gd -- --test
 godot --headless --fixed-fps 120 --script tests/wrong_routes.gd -- --test
+godot --headless --fixed-fps 120 --script tests/ux_tests.gd -- --test
 godot --headless --fixed-fps 120 --script tests/playthrough.gd -- --test
 godot --headless --fixed-fps 30 --script tests/replay.gd -- --test --pauses
 godot --headless --fixed-fps 120 --script tests/playthrough.gd -- --test --fast
@@ -92,7 +93,7 @@ Windows에 Inno Setup 6을 설치하고 위 내보내기 결과에 `docs/PLAY_WI
 
 ## 구조와 확장
 
-`scripts/player.gd`: 이동, 100ms 코요테 타임, 120ms 점프 버퍼, 가변 점프. 물리 120Hz.
+`scripts/player.gd`: 이동, 100ms 코요테 타임, 120ms 점프 버퍼, 가변 점프. 물리 120Hz. 낭떠러지 사망선은 y=500으로, 하부 통로(y=464·480)보다 아래이며 960×540 화면 안에 남는다. 낭떠러지 사망은 낙하 자체가 연출이므로 0.20초 뒤 복귀한다.
 
 `scripts/course.gd`: 40개 구간의 연속 지형·이동 표면·아이템 배치 데이터.
 
@@ -104,7 +105,7 @@ Windows에 Inno Setup 6을 설치하고 위 내보내기 결과에 `docs/PLAY_WI
 
 `scripts/world.gd`: 연속 코스 지형, 배경, 체크포인트와 출구의 시각화.
 
-`scripts/game.gd`: 메뉴, HUD, 사망·복귀, 체크포인트, 클리어, 일시정지.
+`scripts/game.gd`: 메뉴, HUD, 사망·복귀, 체크포인트, 클리어, 일시정지. 일시정지 카드의 음악·효과음 토글은 카드를 다시 만들지 않고 표시만 갱신하며, R 재시도는 일시정지·클리어 화면에서도 동작한다. 입력은 키보드와 게임패드를 함께 등록하며, 메뉴 확인·취소에는 게임패드 버튼을 따로 붙인다.
 
 `scripts/records.gd`: 버전 검사와 형식 검증, 임시 파일을 통한 기록 교체.
 
