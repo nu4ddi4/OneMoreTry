@@ -55,6 +55,9 @@ var update_apply_queued := false
 var version_label: Label
 var quit_dialog: ConfirmationDialog
 var inspector: TryInspector
+var pause_music_button: Button
+var pause_effect_button: Button
+var pause_mute_label: Label
 var mode_before_fullscreen: DisplayServer.WindowMode = DisplayServer.WINDOW_MODE_WINDOWED
 
 func _ready() -> void:
@@ -204,12 +207,44 @@ func apply_update(manual: bool = false) -> void:
 func configure_input() -> void:
 	var bindings := {"move_left": [KEY_A, KEY_LEFT], "move_right": [KEY_D, KEY_RIGHT], "jump": [KEY_SPACE], "climb_up": [KEY_W, KEY_UP], "climb_down": [KEY_S, KEY_DOWN], "retry": [KEY_R], "pause_game": [KEY_ESCAPE], "fullscreen": [KEY_F11], "mute": [KEY_M]}
 	for action in bindings:
-		if not InputMap.has_action(action):
-			InputMap.add_action(action)
+		ensure_action(action)
 		for key in bindings[action]:
 			var event := InputEventKey.new()
 			event.physical_keycode = key
-			InputMap.action_add_event(action, event)
+			add_input_event(action, event)
+	var pad_buttons := {"move_left": [JOY_BUTTON_DPAD_LEFT], "move_right": [JOY_BUTTON_DPAD_RIGHT], "jump": [JOY_BUTTON_A], "climb_up": [JOY_BUTTON_DPAD_UP], "climb_down": [JOY_BUTTON_DPAD_DOWN], "retry": [JOY_BUTTON_X], "pause_game": [JOY_BUTTON_START]}
+	for action in pad_buttons:
+		for index in pad_buttons[action]:
+			var event := InputEventJoypadButton.new()
+			event.button_index = index
+			add_input_event(action, event)
+	var pad_axes := {"move_left": [JOY_AXIS_LEFT_X, -1.0], "move_right": [JOY_AXIS_LEFT_X, 1.0], "climb_up": [JOY_AXIS_LEFT_Y, -1.0], "climb_down": [JOY_AXIS_LEFT_Y, 1.0]}
+	for action in pad_axes:
+		var event := InputEventJoypadMotion.new()
+		event.axis = pad_axes[action][0]
+		event.axis_value = pad_axes[action][1]
+		add_input_event(action, event)
+	# Menus already navigate with a pad but cannot confirm: give accept and cancel a button.
+	for pair in [{"action": "ui_accept", "button": JOY_BUTTON_A}, {"action": "ui_cancel", "button": JOY_BUTTON_B}]:
+		if not InputMap.has_action(pair.action): continue
+		var event := InputEventJoypadButton.new()
+		event.button_index = pair.button
+		add_input_event(pair.action, event)
+
+func ensure_action(action: String) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action)
+
+# InputMap is global, so a second game instance must not stack duplicate bindings.
+func add_input_event(action: String, wanted: InputEvent) -> void:
+	for existing in InputMap.action_get_events(action):
+		if existing is InputEventKey and wanted is InputEventKey:
+			if existing.physical_keycode == wanted.physical_keycode: return
+		elif existing is InputEventJoypadButton and wanted is InputEventJoypadButton:
+			if existing.button_index == wanted.button_index: return
+		elif existing is InputEventJoypadMotion and wanted is InputEventJoypadMotion:
+			if existing.axis == wanted.axis and is_equal_approx(existing.axis_value, wanted.axis_value): return
+	InputMap.action_add_event(action, wanted)
 
 func apply_audio_settings() -> void:
 	var audible: bool = not records.data.muted and not test_mode
@@ -286,10 +321,11 @@ func _process(delta: float) -> void:
 	if not update_apply_queued and can_apply_automatically():
 		update_apply_queued = true
 		apply_update.call_deferred()
-	if mode == Mode.PAUSED or mode == Mode.RECORDS:
-		return
+	# A message must not stay on screen while the world is held still.
 	toast_clock = maxf(0, toast_clock - delta)
 	toast_label.visible = toast_clock > 0
+	if mode == Mode.PAUSED or mode == Mode.RECORDS:
+		return
 	shake = move_toward(shake, 0.0, delta * 24)
 	camera.offset = Vector2(sin(Time.get_ticks_msec() * 0.11), cos(Time.get_ticks_msec() * 0.09)) * shake
 	for i in range(particles.size() - 1, -1, -1):
@@ -320,31 +356,43 @@ func _unhandled_input(event: InputEvent) -> void:
 		apply_audio_settings()
 		save_records()
 		if mode == Mode.PAUSED:
-			pause_game()
+			refresh_pause_audio()
 		toast("소리 꺼짐" if records.data.muted else "음소거 해제", 1.4)
 	elif event.is_action_pressed("pause_game"):
 		if mode == Mode.PLAYING:
 			pause_game()
 		elif mode == Mode.PAUSED:
 			resume_game()
-		elif mode == Mode.RECORDS:
+		elif mode in [Mode.CLEAR, Mode.RECORDS]:
 			show_menu()
-	elif event.is_action_pressed("retry") and mode == Mode.PLAYING:
-		if player.alive:
-			player.die("retry")
-		respawn_timer = 0.0
+	elif event.is_action_pressed("retry"):
+		if mode == Mode.PAUSED:
+			resume_game()
+			retry_run()
+		elif mode == Mode.PLAYING:
+			retry_run()
+		elif mode == Mode.CLEAR:
+			start_run()
 	elif event.is_action_pressed("jump") and mode == Mode.MENU:
 		start_run()
+
+func retry_run() -> void:
+	if mode != Mode.PLAYING:
+		return
+	if player.alive:
+		player.die("retry")
+	respawn_timer = 0.0
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		quit_game()
 
-func on_death(_reason: String) -> void:
+func on_death(reason: String) -> void:
 	run_deaths += 1
 	records.data.deaths += 1
 	save_records()
-	respawn_timer = 0.38
+	# A fall is the whole death animation, so it returns to the checkpoint sooner.
+	respawn_timer = 0.20 if reason == "fall" else 0.38
 	shake = 4.0
 	sound.effect("death")
 	burst(player.position + Vector2(0, -16), GOLD, 18, Vector2(0.16, 0.28))
@@ -586,6 +634,8 @@ func show_menu() -> void:
 	var start := menu_action(slab, "시작", 28, start_run)
 	menu_action(slab, "기록", 169, show_records)
 	menu_action(slab, "종료", 310, quit_game)
+	var legend := text(overlay, "A / D  이동    SPACE  점프    W / S  오르내리기    R  다시하기    ESC  일시정지    ·    패드 지원", Vector2(120, 428), Vector2(720, 22), 12, MUTED)
+	legend.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if OS.get_name() == "Windows":
 		update_button = button(overlay, "업데이트", Vector2(735, 472), Vector2(160, 36), show_updates)
 		refresh_update_ui()
@@ -600,26 +650,42 @@ func pause_game() -> void:
 	player.enabled = false
 	sound.quiet(true)
 	clear_overlay()
+	pause_music_button = null
+	pause_effect_button = null
+	pause_mute_label = null
 	var card := panel(overlay, Vector2(270, 138), Vector2(420, 315))
-	text(card, "일시정지", Vector2(30, 22), Vector2(365, 42), 29)
-	if records.data.muted:
-		text(card, "음소거", Vector2(300, 34), Vector2(90, 24), 13, MUTED)
+	text(card, "일시정지", Vector2(30, 22), Vector2(240, 42), 29)
+	pause_mute_label = text(card, "음소거", Vector2(276, 34), Vector2(114, 24), 13, MUTED)
+	pause_mute_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var resume := button(card, "계속", Vector2(30, 90), Vector2(360, 43), resume_game, true)
 	button(card, "처음부터", Vector2(30, 144), Vector2(174, 40), start_run)
 	button(card, "메뉴", Vector2(216, 144), Vector2(174, 40), show_menu)
-	button(card, "음악 " + ("켜짐" if records.data.music else "꺼짐"), Vector2(30, 200), Vector2(174, 36), func():
+	pause_music_button = button(card, audio_text("음악", records.data.music), Vector2(30, 200), Vector2(174, 36), func():
 		records.data.music = not records.data.music
 		apply_audio_settings()
 		save_records()
-		pause_game())
-	button(card, "효과음 " + ("켜짐" if records.data.sfx else "꺼짐"), Vector2(216, 200), Vector2(174, 36), func():
+		refresh_pause_audio())
+	pause_effect_button = button(card, audio_text("효과음", records.data.sfx), Vector2(216, 200), Vector2(174, 36), func():
 		records.data.sfx = not records.data.sfx
 		apply_audio_settings()
 		save_records()
-		pause_game())
+		refresh_pause_audio())
+	refresh_pause_audio()
 	text(card, "A / D  이동   SPACE  점프   W / S  오르내리기", Vector2(30, 252), Vector2(360, 20), 11, MUTED)
 	text(card, "ESC  계속   R  다시하기   M  음소거   F11  전체 화면", Vector2(30, 276), Vector2(360, 20), 11, MUTED)
 	resume.grab_focus()
+
+func audio_text(source: String, enabled: bool) -> String:
+	return source + (" 켜짐" if enabled else " 꺼짐")
+
+# Toggling sound in the pause menu keeps the card and the focused control in place.
+func refresh_pause_audio() -> void:
+	if is_instance_valid(pause_mute_label):
+		pause_mute_label.visible = records.data.muted
+	if is_instance_valid(pause_music_button):
+		pause_music_button.text = audio_text("음악", records.data.music)
+	if is_instance_valid(pause_effect_button):
+		pause_effect_button.text = audio_text("효과음", records.data.sfx)
 
 func resume_game() -> void:
 	mode = Mode.PLAYING
@@ -663,5 +729,7 @@ func quit_game() -> void:
 	if save_records():
 		get_tree().quit()
 	else:
+		if mode == Mode.PLAYING:
+			pause_game()
 		quit_dialog.popup_centered(Vector2i(560, 180))
 		quit_dialog.get_cancel_button().grab_focus()
