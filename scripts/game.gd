@@ -41,6 +41,8 @@ var secret_collected := false
 var respawn_timer := 0.0
 var shake := 0.0
 var particles: Array[Dictionary] = []
+var death_flash := 0.0
+var death_flash_at := Vector2.ZERO
 var celebration_clock := 0.0
 var font: Font
 var ui: Control
@@ -57,10 +59,18 @@ var update_button: Button
 var update_channel: OptionButton
 var update_status: Label
 var update_automatic: CheckButton
+var cancel_transfer: Button
 var update_apply_queued := false
+var app_active := true
 var version_label: Label
 var quit_dialog: ConfirmationDialog
 var inspector: TryInspector
+var pause_music_button: Button
+var pause_effect_button: Button
+var pause_mute_label: Label
+var vibration_button: Button
+var touch_size_button: Button
+var opacity_button: Button
 var mode_before_fullscreen: DisplayServer.WindowMode = DisplayServer.WINDOW_MODE_WINDOWED
 
 func _ready() -> void:
@@ -147,8 +157,15 @@ func build_updater() -> void:
 	update_status.custom_minimum_size = Vector2(520, 60)
 	update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(update_status)
-	update_dialog.add_cancel_button("닫기").pressed.connect(updater.cancel)
-	update_dialog.close_requested.connect(updater.cancel)
+	var close := update_dialog.add_cancel_button("닫기")
+	if updater.android:
+		cancel_transfer = update_dialog.add_button("다운로드 취소", true, "cancel_transfer")
+		update_dialog.custom_action.connect(func(action: StringName):
+			if action == &"cancel_transfer":
+				updater.cancel())
+	else:
+		close.pressed.connect(updater.cancel)
+		update_dialog.close_requested.connect(updater.cancel)
 	update_dialog.confirmed.connect(confirm_update)
 	updater.changed.connect(refresh_update_ui)
 
@@ -175,11 +192,16 @@ func confirm_update() -> void:
 func show_updates() -> void:
 	refresh_update_ui()
 	update_dialog.popup_centered(Vector2i(560, 260))
+	if updater.android and updater.state == TryUpdater.State.FAILED:
+		return
 	if updater.state in [TryUpdater.State.IDLE, TryUpdater.State.FAILED, TryUpdater.State.CURRENT]:
 		updater.check_for_updates()
 
 func refresh_update_ui() -> void:
 	update_status.text = updater.message
+	if is_instance_valid(cancel_transfer):
+		cancel_transfer.visible = updater.state in [TryUpdater.State.CHECKING, TryUpdater.State.DOWNLOADING]
+		cancel_transfer.text = "확인 취소" if updater.state == TryUpdater.State.CHECKING else "다운로드 취소"
 	update_channel.select(1 if updater.channel == "beta" else 0)
 	update_automatic.set_pressed_no_signal(updater.automatic_updates)
 	update_automatic.disabled = updater.state == TryUpdater.State.APPLYING
@@ -194,13 +216,18 @@ func refresh_update_ui() -> void:
 		_:
 			action.text = "다시 확인"
 	if is_instance_valid(update_button):
-		update_button.text = "새 버전" if updater.state in [TryUpdater.State.AVAILABLE, TryUpdater.State.READY] else "업데이트"
+		if updater.android and updater.state == TryUpdater.State.DOWNLOADING:
+			update_button.text = updater.message
+		elif updater.android and updater.state == TryUpdater.State.FAILED:
+			update_button.text = "업데이트 오류"
+		else:
+			update_button.text = "새 버전" if updater.state in [TryUpdater.State.AVAILABLE, TryUpdater.State.READY] else "업데이트"
 
 func supports_automatic_updates() -> bool:
 	return (OS.get_name() == "Windows" or updater.android) and not OS.has_feature("editor") and not test_mode
 
 func can_apply_automatically() -> bool:
-	return supports_automatic_updates() and updater.automatic_updates and not updater.previous_apply_failed and updater.state == TryUpdater.State.READY and updater.should_prompt_automatically() and mode == Mode.MENU and not update_dialog.visible and not quit_dialog.visible
+	return supports_automatic_updates() and (not updater.android or app_active) and updater.automatic_updates and not updater.previous_apply_failed and updater.state == TryUpdater.State.READY and updater.should_prompt_automatically() and mode == Mode.MENU and not update_dialog.visible and not quit_dialog.visible
 
 func apply_update(manual: bool = false) -> void:
 	update_apply_queued = false
@@ -213,12 +240,44 @@ func apply_update(manual: bool = false) -> void:
 func configure_input() -> void:
 	var bindings := {"move_left": [KEY_A, KEY_LEFT], "move_right": [KEY_D, KEY_RIGHT], "jump": [KEY_SPACE], "climb_up": [KEY_W, KEY_UP], "climb_down": [KEY_S, KEY_DOWN], "retry": [KEY_R], "pause_game": [KEY_ESCAPE], "fullscreen": [KEY_F11], "mute": [KEY_M]}
 	for action in bindings:
-		if not InputMap.has_action(action):
-			InputMap.add_action(action)
+		ensure_action(action)
 		for key in bindings[action]:
 			var event := InputEventKey.new()
 			event.physical_keycode = key
-			InputMap.action_add_event(action, event)
+			add_input_event(action, event)
+	var pad_buttons := {"move_left": [JOY_BUTTON_DPAD_LEFT], "move_right": [JOY_BUTTON_DPAD_RIGHT], "jump": [JOY_BUTTON_A], "climb_up": [JOY_BUTTON_DPAD_UP], "climb_down": [JOY_BUTTON_DPAD_DOWN], "retry": [JOY_BUTTON_X], "pause_game": [JOY_BUTTON_START]}
+	for action in pad_buttons:
+		for index in pad_buttons[action]:
+			var event := InputEventJoypadButton.new()
+			event.button_index = index
+			add_input_event(action, event)
+	var pad_axes := {"move_left": [JOY_AXIS_LEFT_X, -1.0], "move_right": [JOY_AXIS_LEFT_X, 1.0], "climb_up": [JOY_AXIS_LEFT_Y, -1.0], "climb_down": [JOY_AXIS_LEFT_Y, 1.0]}
+	for action in pad_axes:
+		var event := InputEventJoypadMotion.new()
+		event.axis = pad_axes[action][0]
+		event.axis_value = pad_axes[action][1]
+		add_input_event(action, event)
+	# Menus already navigate with a pad but cannot confirm: give accept and cancel a button.
+	for pair in [{"action": "ui_accept", "button": JOY_BUTTON_A}, {"action": "ui_cancel", "button": JOY_BUTTON_B}]:
+		if not InputMap.has_action(pair.action): continue
+		var event := InputEventJoypadButton.new()
+		event.button_index = pair.button
+		add_input_event(pair.action, event)
+
+func ensure_action(action: String) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action)
+
+# InputMap is global, so a second game instance must not stack duplicate bindings.
+func add_input_event(action: String, wanted: InputEvent) -> void:
+	for existing in InputMap.action_get_events(action):
+		if existing is InputEventKey and wanted is InputEventKey:
+			if existing.physical_keycode == wanted.physical_keycode: return
+		elif existing is InputEventJoypadButton and wanted is InputEventJoypadButton:
+			if existing.button_index == wanted.button_index: return
+		elif existing is InputEventJoypadMotion and wanted is InputEventJoypadMotion:
+			if existing.axis == wanted.axis and is_equal_approx(existing.axis_value, wanted.axis_value): return
+	InputMap.action_add_event(action, wanted)
 
 func apply_audio_settings() -> void:
 	var audible: bool = not records.data.muted and not test_mode
@@ -252,7 +311,7 @@ func start_run() -> void:
 	run_deaths = 0
 	respawn_timer = 0
 	secret_collected = false
-	particles.clear()
+	clear_death_burst()
 	records.data.attempts += 1
 	save_records()
 	for trap in traps:
@@ -295,17 +354,26 @@ func _process(delta: float) -> void:
 	if not update_apply_queued and can_apply_automatically():
 		update_apply_queued = true
 		apply_update.call_deferred()
-	if mode == Mode.PAUSED or mode == Mode.RECORDS:
-		return
+	# A message must not stay on screen while the world is held still.
 	toast_clock = maxf(0, toast_clock - delta)
 	toast_label.visible = toast_clock > 0
+	if mode == Mode.PAUSED or mode == Mode.RECORDS:
+		return
 	shake = move_toward(shake, 0.0, delta * 24)
 	camera.offset = Vector2(sin(Time.get_ticks_msec() * 0.11), cos(Time.get_ticks_msec() * 0.09)) * shake
+	death_flash = maxf(0.0, death_flash - delta)
 	for i in range(particles.size() - 1, -1, -1):
-		particles[i].life -= delta
-		particles[i].velocity.y += 420 * delta
-		particles[i].position += particles[i].velocity * delta
-		if particles[i].life <= 0:
+		var particle := particles[i]
+		particle.life -= delta
+		particle.velocity.y += float(particle.get("gravity", 420.0)) * delta
+		particle.velocity *= maxf(0.0, 1.0 - float(particle.get("drag", 0.0)) * delta)
+		particle.position += particle.velocity * delta
+		if particle.has("spin"):
+			particle.spin = float(particle.spin) + float(particle.spin_speed) * delta
+		if particle.has("min_size"):
+			var age := clampf(1.0 - float(particle.life) / maxf(0.001, float(particle.max_life)), 0.0, 1.0)
+			particle.size = maxf(float(particle.min_size), snappedf(lerpf(float(particle.start_size), float(particle.min_size), age), Art.DOT))
+		if particle.life <= 0:
 			particles.remove_at(i)
 	if mode == Mode.CLEAR:
 		celebration_clock += delta
@@ -329,21 +397,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		apply_audio_settings()
 		save_records()
 		if mode == Mode.PAUSED:
-			pause_game()
+			refresh_pause_audio()
 		toast("소리 꺼짐" if records.data.muted else "음소거 해제", 1.4)
 	elif event.is_action_pressed("pause_game"):
 		if mode == Mode.PLAYING:
 			pause_game()
 		elif mode == Mode.PAUSED:
 			resume_game()
-		elif mode == Mode.RECORDS:
+		elif mode in [Mode.CLEAR, Mode.RECORDS]:
 			show_menu()
-	elif event.is_action_pressed("retry") and mode == Mode.PLAYING:
-		retry_run()
+	elif event.is_action_pressed("retry"):
+		if mode == Mode.PAUSED:
+			resume_game()
+			retry_run()
+		elif mode == Mode.PLAYING:
+			retry_run()
+		elif mode == Mode.CLEAR:
+			start_run()
 	elif event.is_action_pressed("jump") and mode == Mode.MENU:
 		start_run()
 
 func retry_run() -> void:
+	if mode != Mode.PLAYING:
+		return
 	if player.alive:
 		player.die("retry")
 	respawn_timer = 0.0
@@ -351,25 +427,95 @@ func retry_run() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		quit_game()
-	elif what == NOTIFICATION_APPLICATION_PAUSED and OS.get_name() == "Android" and mode == Mode.PLAYING:
-		pause_game()
+	elif what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT] and OS.get_name() == "Android":
+		app_active = false
+		if mode == Mode.PLAYING:
+			# Hiding TouchScreenButtons releases their active fingers.
+			pause_game()
+	elif what in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN] and is_instance_valid(touch_controls):
+		app_active = true
+		layout_screen.call_deferred()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and OS.get_name() == "Android":
-		match mode:
-			Mode.PLAYING: pause_game()
-			Mode.PAUSED, Mode.RECORDS, Mode.CLEAR: show_menu()
-			Mode.MENU: quit_game()
+		if quit_dialog.visible:
+			quit_dialog.hide()
+		elif update_dialog.visible:
+			update_dialog.hide()
+		else:
+			match mode:
+				Mode.PLAYING: pause_game()
+				Mode.PAUSED: resume_game()
+				Mode.RECORDS, Mode.CLEAR: show_menu()
+				Mode.MENU: quit_game()
 
-func on_death(_reason: String) -> void:
+func on_death(reason: String) -> void:
 	run_deaths += 1
 	records.data.deaths += 1
 	save_records()
-	respawn_timer = 0.38
+	# A fall is the whole death animation, so it returns to the checkpoint sooner.
+	respawn_timer = 0.20 if reason == "fall" else 0.38
 	shake = 4.0
 	sound.effect("death")
-	burst(player.position + Vector2(0, -16), GOLD, 18, Vector2(0.16, 0.28))
+	if is_instance_valid(touch_controls) and reason != "retry":
+		touch_controls.pulse(35)
+	death_burst(reason)
+
+# The traveler breaks into tumbling pixel chunks. The burst is authored per death
+# kind so a pit death is still readable in the short window before the respawn.
+func death_burst(reason: String) -> void:
+	var pit := reason == "fall"
+	var at := Vector2(player.position.x, minf(player.position.y, TryPlayer.FALL_LIMIT) - 18)
+	death_flash_at = at
+	death_flash = 0.06
+	# A pit death happens on the bottom edge, so those chunks are thrown upwards
+	# to stay inside the 960x540 frame for the whole retry window.
+	var arc := Vector2(PI + 0.30, TAU - 0.30) if pit else Vector2(0.0, TAU)
+	var life_range := Vector2(0.11, 0.18) if pit else Vector2(0.24, 0.36)
+	var count := 24 if pit else 28
+	var sizes := [4.0, 4.0, 6.0, 6.0, 8.0, 10.0] if pit else [4.0, 6.0, 8.0, 6.0, 10.0, 8.0, 12.0, 6.0, 14.0]
+	# A few heavy core pieces stay close so the burst reads as the body itself
+	# breaking apart rather than a hollow ring of dust.
+	var core := [12.0, 10.0] if pit else [16.0, 12.0, 14.0]
+	for index in core.size():
+		var angle := randf_range(arc.x, arc.y)
+		var speed := randf_range(40.0, 110.0)
+		var life := randf_range(life_range.x, life_range.y) * 1.05
+		particles.append({
+			"position": at + Vector2(randf_range(-6, 6), randf_range(-12, 4)),
+			"velocity": Vector2(cos(angle), sin(angle)) * speed + (Vector2(0, -60) if pit else Vector2(0, -20)),
+			"life": life, "max_life": life,
+			"color": Art.TRAVELER_PALETTE[index % Art.TRAVELER_PALETTE.size()],
+			"size": float(core[index]), "start_size": float(core[index]), "min_size": Art.DOT,
+			"spin": randf() * TAU, "spin_speed": randf_range(-9.0, 9.0),
+			"gravity": randf_range(420.0, 760.0), "drag": randf_range(0.9, 1.8),
+		})
+	for index in count:
+		var angle := arc.x + (arc.y - arc.x) * (float(index) + randf_range(-0.35, 0.35)) / float(count)
+		var speed := randf_range(150.0, 380.0) if pit else randf_range(140.0, 520.0)
+		var size: float = sizes[index % sizes.size()]
+		var life := randf_range(life_range.x, life_range.y)
+		particles.append({
+			"position": at + Vector2(randf_range(-8, 8), randf_range(-14, 6)),
+			"velocity": Vector2(cos(angle), sin(angle)) * speed + (Vector2(0, -60) if pit else Vector2.ZERO),
+			"life": life, "max_life": life,
+			"color": Art.TRAVELER_PALETTE[index % Art.TRAVELER_PALETTE.size()],
+			"size": size, "start_size": size, "min_size": Art.DOT,
+			"spin": randf() * TAU, "spin_speed": randf_range(-13.0, 13.0),
+			"gravity": randf_range(380.0, 760.0), "drag": randf_range(0.55, 1.6),
+		})
+	# Bright sparks carry the pop outward past the body-sized chunks.
+	for index in 4:
+		var angle := randf_range(arc.x, arc.y)
+		var life := randf_range(0.08, 0.14)
+		particles.append({
+			"position": at, "velocity": Vector2(cos(angle), sin(angle)) * randf_range(320.0, 480.0),
+			"life": life, "max_life": life, "color": Art.CUTTING_EDGE,
+			"size": Art.DOT, "start_size": Art.DOT, "min_size": Art.DOT,
+			"spin": randf() * TAU, "spin_speed": randf_range(-20.0, 20.0),
+			"gravity": 280.0, "drag": 1.6,
+		})
 
 func respawn() -> void:
-	particles.clear()
+	clear_death_burst()
 	shake = 0
 	camera.offset = Vector2.ZERO
 	for trap in traps:
@@ -379,6 +525,11 @@ func respawn() -> void:
 	camera.position.x = camera_x(spawn_point.x + 130)
 	if inspector != null:
 		inspector.after_respawn()
+
+# Death debris must never survive a reset, whichever path performed it.
+func clear_death_burst() -> void:
+	particles.clear()
+	death_flash = 0
 
 func activate_checkpoint(index: int) -> void:
 	checkpoint_index = index
@@ -421,13 +572,16 @@ func layout_screen() -> void:
 	ui.size = DESIGN_SIZE
 	hud.position = -ui.position
 	hud.size = visible_size
+	var safe := Rect2(Vector2.ZERO, visible_size)
 	if is_instance_valid(touch_controls):
-		touch_controls.arrange(Rect2(Vector2.ZERO, visible_size))
+		touch_controls.arrange(safe)
+		safe = touch_controls.safe_rect(safe)
+		pixel_hud.position = safe.position + Vector2(20, 18)
 	toast_label.position.y = 64 - ui.position.y
 	if is_instance_valid(version_label):
-		version_label.position = Vector2(65, visible_size.y - 32) - ui.position
+		version_label.position = Vector2(safe.position.x + 65, safe.end.y - 32) - ui.position
 	if is_instance_valid(update_button):
-		update_button.position = visible_size - Vector2(225, 68) - ui.position
+		update_button.position = safe.end - Vector2(225, 68) - ui.position
 	if mode in [Mode.MENU, Mode.RECORDS]:
 		camera.position.x = camera_x(100)
 	else:
@@ -449,10 +603,25 @@ func burst(at: Vector2, color: Color, count: int, lifetime: Vector2 = Vector2(0.
 			"life": randf_range(lifetime.x, lifetime.y), "color": color, "size": randi_range(1, 2) * Art.DOT})
 
 func _draw() -> void:
+	if death_flash > 0:
+		var flash := Color(Art.CREAM, minf(1.0, death_flash * 18.0))
+		var center := Art.snap(death_flash_at)
+		# A body-sized star stands in for the vanished traveler for a few frames.
+		var blocks := [[Vector2(-4, -6), 10.0], [Vector2(-16, -4), 8.0], [Vector2(8, -4), 8.0],
+			[Vector2(-4, -20), 8.0], [Vector2(-4, 4), 8.0], [Vector2(-14, -16), 6.0],
+			[Vector2(8, -16), 6.0], [Vector2(-14, 6), 6.0], [Vector2(8, 6), 6.0]]
+		for block in blocks:
+			draw_rect(Rect2(center + block[0], Vector2.ONE * block[1]), flash)
 	for p in particles:
 		var color: Color = p.color
 		color.a = minf(1, p.life * 8)
-		draw_rect(Rect2(Art.snap(p.position), Vector2.ONE * p.size), color)
+		var width := float(p.size)
+		var height := float(p.size)
+		# A tumbling chip reads as rotating while every edge stays on the pixel grid.
+		if p.has("spin"):
+			width = maxf(Art.DOT, snappedf(width * (0.4 + 0.6 * absf(cos(float(p.spin)))), Art.DOT))
+			height = maxf(Art.DOT, snappedf(height * (0.4 + 0.6 * absf(sin(float(p.spin)))), Art.DOT))
+		draw_rect(Rect2(Art.snap(p.position), Vector2(width, height)), color)
 
 func dialog_theme() -> Theme:
 	var theme := Theme.new()
@@ -576,6 +745,9 @@ func build_ui() -> void:
 	if OS.get_name() == "Android":
 		touch_controls = TouchControls.new()
 		touch_controls.font = font
+		touch_controls.size_index = records.data.touch_size
+		touch_controls.opacity_index = records.data.touch_opacity
+		touch_controls.vibration = records.data.vibration
 		touch_controls.hide()
 		layer.add_child(touch_controls)
 		touch_controls.add_control(&"move_left", "", TouchControls.ARROW_SIZE, Vector2.LEFT)
@@ -619,6 +791,9 @@ func show_menu() -> void:
 	var start := menu_action(slab, "시작", 28, start_run)
 	menu_action(slab, "기록", 169, show_records)
 	menu_action(slab, "종료", 310, quit_game)
+	if not updater.android:
+		var legend := text(overlay, "A / D  이동    SPACE  점프    W / S  오르내리기    R  다시하기    ESC  일시정지    ·    패드 지원", Vector2(120, 428), Vector2(720, 22), 12, MUTED)
+		legend.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if OS.get_name() == "Windows" or updater.android:
 		update_button = button(overlay, "업데이트", Vector2(735, 472), Vector2(160, 36), show_updates)
 		refresh_update_ui()
@@ -633,27 +808,78 @@ func pause_game() -> void:
 	player.enabled = false
 	sound.quiet(true)
 	clear_overlay()
-	var card := panel(overlay, Vector2(270, 138), Vector2(420, 315))
-	text(card, "일시정지", Vector2(30, 22), Vector2(365, 42), 29)
-	if records.data.muted:
-		text(card, "음소거", Vector2(300, 34), Vector2(90, 24), 13, MUTED)
+	pause_music_button = null
+	pause_effect_button = null
+	pause_mute_label = null
+	var card := panel(overlay, Vector2(270, 86) if updater.android else Vector2(270, 138), Vector2(420, 368 if updater.android else 315))
+	text(card, "일시정지", Vector2(30, 22), Vector2(240, 42), 29)
+	pause_mute_label = text(card, "음소거", Vector2(276, 34), Vector2(114, 24), 13, MUTED)
+	pause_mute_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var resume := button(card, "계속", Vector2(30, 90), Vector2(360, 43), resume_game, true)
 	button(card, "처음부터", Vector2(30, 144), Vector2(174, 40), start_run)
 	button(card, "메뉴", Vector2(216, 144), Vector2(174, 40), show_menu)
-	button(card, "음악 " + ("켜짐" if records.data.music else "꺼짐"), Vector2(30, 200), Vector2(174, 36), func():
+	pause_music_button = button(card, audio_text("음악", records.data.music), Vector2(30, 200), Vector2(174, 36), func():
 		records.data.music = not records.data.music
 		apply_audio_settings()
 		save_records()
-		pause_game())
-	button(card, "효과음 " + ("켜짐" if records.data.sfx else "꺼짐"), Vector2(216, 200), Vector2(174, 36), func():
+		refresh_pause_audio())
+	pause_effect_button = button(card, audio_text("효과음", records.data.sfx), Vector2(216, 200), Vector2(174, 36), func():
 		records.data.sfx = not records.data.sfx
 		apply_audio_settings()
 		save_records()
-		pause_game())
-	if OS.get_name() != "Android":
-		text(card, "A / D  이동   SPACE  점프   W / S  오르내리기", Vector2(30, 252), Vector2(360, 20), 11, MUTED)
-		text(card, "ESC  계속   R  다시하기   M  음소거   F11  전체 화면", Vector2(30, 276), Vector2(360, 20), 11, MUTED)
+		refresh_pause_audio())
+	refresh_pause_audio()
+	if updater.android:
+		add_mobile_options(card)
+		resume.grab_focus()
+		return
+	text(card, "A / D  이동   SPACE  점프   W / S  오르내리기", Vector2(30, 252), Vector2(360, 20), 11, MUTED)
+	text(card, "ESC  계속   R  다시하기   M  음소거   F11  전체 화면", Vector2(30, 276), Vector2(360, 20), 11, MUTED)
 	resume.grab_focus()
+
+func add_mobile_options(card: Panel) -> void:
+	var half := Vector2(174, 40)
+	button(card, "체크포인트부터", Vector2(30, 248), half, func():
+		resume_game()
+		retry_run())
+	vibration_button = button(card, "", Vector2(216, 248), half, func():
+		touch_controls.vibration = not touch_controls.vibration
+		touch_controls.pulse()
+		save_mobile_options())
+	touch_size_button = button(card, "", Vector2(30, 300), half, func():
+		touch_controls.size_index = (touch_controls.size_index + 1) % TouchControls.SCALES.size()
+		layout_screen()
+		save_mobile_options())
+	opacity_button = button(card, "", Vector2(216, 300), half, func():
+		touch_controls.opacity_index = (touch_controls.opacity_index + 1) % TouchControls.OPACITIES.size()
+		touch_controls.queue_redraw()
+		save_mobile_options())
+	refresh_mobile_options()
+
+func save_mobile_options() -> void:
+	records.data.touch_size = touch_controls.size_index
+	records.data.touch_opacity = touch_controls.opacity_index
+	records.data.vibration = touch_controls.vibration
+	refresh_mobile_options()
+	save_records()
+
+func refresh_mobile_options() -> void:
+	vibration_button.text = audio_text("진동", touch_controls.vibration)
+	touch_size_button.text = ["크기 작게", "크기 보통", "크기 크게"][touch_controls.size_index]
+	var opacity: float = TouchControls.OPACITIES[touch_controls.opacity_index]
+	opacity_button.text = "투명도 %d%%" % roundi(100 * (1.0 - opacity))
+
+func audio_text(source: String, enabled: bool) -> String:
+	return source + (" 켜짐" if enabled else " 꺼짐")
+
+# Toggling sound in the pause menu keeps the card and the focused control in place.
+func refresh_pause_audio() -> void:
+	if is_instance_valid(pause_mute_label):
+		pause_mute_label.visible = records.data.muted
+	if is_instance_valid(pause_music_button):
+		pause_music_button.text = audio_text("음악", records.data.music)
+	if is_instance_valid(pause_effect_button):
+		pause_effect_button.text = audio_text("효과음", records.data.sfx)
 
 func resume_game() -> void:
 	mode = Mode.PLAYING
@@ -697,5 +923,7 @@ func quit_game() -> void:
 	if save_records():
 		get_tree().quit()
 	else:
+		if mode == Mode.PLAYING:
+			pause_game()
 		quit_dialog.popup_centered(Vector2i(560, 180))
 		quit_dialog.get_cancel_button().grab_focus()

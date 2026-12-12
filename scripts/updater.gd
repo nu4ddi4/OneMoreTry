@@ -10,6 +10,8 @@ const ANDROID_TAG_PREFIX := "android-v"
 const DOWNLOAD_BASE := "https://github.com/" + REPOSITORY + "/releases/download/"
 const MAX_PACKAGE_SIZE := 256 * 1024 * 1024
 const CACHE_DIR := "user://updates"
+const ANDROID_PACKAGE := CACHE_DIR + "/android-update.apk"
+const RETRY_DELAYS := [1.0, 2.0, 4.0]
 enum State { IDLE, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, READY, APPLYING, FAILED }
 
 var android := OS.get_name() == "Android"
@@ -21,6 +23,8 @@ var release: Dictionary = {}
 var package_path := ""
 var request: HTTPRequest
 var progress_clock := 0.0
+var retry_count := 0
+var retry_wait := 0.0
 var channel: String = ProjectSettings.get_setting("application/config/release_channel", "stable")
 var automatic_download := false
 var automatic_updates := true
@@ -43,13 +47,27 @@ func _ready() -> void:
 		if automatic is bool: automatic_updates = automatic
 		var prompted = settings.get_value("updates", "prompted_version", "")
 		if prompted is String: android_prompted_version = prompted
-	if not android:
+	if android and not settings_path.contains("test_"):
+		clean_android_cache(settings)
+	elif not android:
 		read_apply_result()
 	request = HTTPRequest.new()
 	request.use_threads = true
 	request.max_redirects = 5
 	add_child(request)
 	request.request_completed.connect(_completed)
+
+func clean_android_cache(settings: ConfigFile) -> void:
+	# Preview 2 recorded the installer prompt but not the cached version.
+	var cached = settings.get_value("updates", "cached_version", android_prompted_version)
+	var installed := android_version_parts(current_version)
+	if FileAccess.file_exists(ANDROID_PACKAGE + ".part"):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(ANDROID_PACKAGE + ".part"))
+	if not cached is String or installed.is_empty() or not FileAccess.file_exists(ANDROID_PACKAGE):
+		return
+	var parts := android_version_parts(cached)
+	if not parts.is_empty() and not newer_parts(parts, installed):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(ANDROID_PACKAGE))
 
 static func version_parts(value: String) -> PackedInt64Array:
 	var pattern := RegEx.new()
@@ -112,16 +130,29 @@ static func android_version_parts(value: String) -> PackedInt64Array:
 		return PackedInt64Array()
 	return PackedInt64Array([int(found.get_string(1)), int(found.get_string(2)), int(found.get_string(3)), int(found.get_string(4))])
 
+static func android_release_version(entry: Variant) -> String:
+	if not entry is Dictionary or entry.get("draft") != false or entry.get("prerelease") != true:
+		return ""
+	var tag = entry.get("tag_name")
+	if not tag is String or not tag.begins_with(ANDROID_TAG_PREFIX):
+		return ""
+	return tag.trim_prefix(ANDROID_TAG_PREFIX)
+
+static func has_newer_android_release(data: Array, installed: String) -> bool:
+	var current := android_version_parts(installed)
+	for entry in data:
+		if newer_parts(android_version_parts(android_release_version(entry)), current):
+			return true
+	return false
+
 static func select_android_release(data: Array, installed: String) -> Dictionary:
 	var best: Dictionary = {}
 	var best_parts := android_version_parts(installed)
 	for entry in data:
-		if not entry is Dictionary or entry.get("draft") != false or entry.get("prerelease") != true:
+		var version := android_release_version(entry)
+		var tag := ANDROID_TAG_PREFIX + version
+		if version.is_empty():
 			continue
-		var tag = entry.get("tag_name")
-		if not tag is String or not tag.begins_with(ANDROID_TAG_PREFIX):
-			continue
-		var version: String = tag.trim_prefix(ANDROID_TAG_PREFIX)
 		var parts := android_version_parts(version)
 		if not newer_parts(parts, best_parts):
 			continue
@@ -177,6 +208,9 @@ func set_channel(value: String) -> bool:
 	return true
 
 func set_status(next: State, value: String) -> void:
+	if next != state:
+		retry_wait = 0.0
+		retry_count = 0
 	state = next
 	message = value
 	changed.emit()
@@ -189,9 +223,27 @@ func check_for_updates() -> void:
 	request.body_size_limit = 16 * 1024 * 1024
 	request.timeout = 15
 	set_status(State.CHECKING, "업데이트 확인 중")
-	var error := request.request(feed_url(), ["Accept: application/vnd.github+json", "User-Agent: OneMoreTry/" + current_version, "X-GitHub-Api-Version: 2022-11-28"])
+	start_request()
+
+func start_request() -> void:
+	var checking := state == State.CHECKING
+	var headers := PackedStringArray(["User-Agent: OneMoreTry/" + current_version])
+	if checking:
+		headers.append("Accept: application/vnd.github+json")
+		headers.append("X-GitHub-Api-Version: 2022-11-28")
+	var url: String = feed_url() if checking else release.url
+	var error := request.request(url, headers)
 	if error != OK:
-		fail("연결하지 못했습니다. 다시 시도해 주세요.")
+		connection_failed(error in [ERR_CANT_CONNECT, ERR_CANT_RESOLVE, ERR_CONNECTION_ERROR, ERR_TIMEOUT])
+
+func connection_failed(transient: bool) -> void:
+	if android and transient and retry_count < RETRY_DELAYS.size():
+		remove_partial()
+		retry_wait = RETRY_DELAYS[retry_count]
+		retry_count += 1
+		set_status(state, "연결 재시도 %d/%d" % [retry_count, RETRY_DELAYS.size()])
+		return
+	fail("업데이트를 확인하지 못했습니다." if state == State.CHECKING else "다운로드하지 못했습니다. 연결을 확인해 주세요.")
 
 func download_update() -> void:
 	if state != State.AVAILABLE:
@@ -199,7 +251,7 @@ func download_update() -> void:
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR)) != OK:
 		fail("파일을 저장하지 못했습니다. 저장 공간을 확인해 주세요.")
 		return
-	package_path = CACHE_DIR.path_join("android-update.apk" if android else str(release.filename))
+	package_path = ANDROID_PACKAGE if android else CACHE_DIR.path_join(str(release.filename))
 	remove_partial()
 	if verify_package(package_path):
 		mark_ready()
@@ -208,10 +260,15 @@ func download_update() -> void:
 	request.body_size_limit = release.size
 	request.timeout = 300
 	set_status(State.DOWNLOADING, "다운로드 중")
-	if request.request(release.url, ["User-Agent: OneMoreTry/" + current_version]) != OK:
-		fail("다운로드하지 못했습니다. 다시 시도해 주세요.")
+	start_request()
 
 func _process(delta: float) -> void:
+	if retry_wait > 0.0:
+		retry_wait = maxf(0.0, retry_wait - delta)
+		if retry_wait == 0.0:
+			set_status(state, "업데이트 확인 중" if state == State.CHECKING else "다운로드 중")
+			start_request()
+		return
 	if state != State.DOWNLOADING:
 		return
 	progress_clock += delta
@@ -221,23 +278,29 @@ func _process(delta: float) -> void:
 		changed.emit()
 
 func _completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
-	if state not in [State.CHECKING, State.DOWNLOADING]:
+	if retry_wait > 0.0 or state not in [State.CHECKING, State.DOWNLOADING]:
 		return
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
-		if state == State.CHECKING and response_code == 404:
+		if not android and state == State.CHECKING and response_code == 404:
 			set_status(State.CURRENT, "업데이트가 없습니다.")
 		else:
-			fail("다운로드하지 못했습니다. 연결을 확인해 주세요.")
+			var transient: bool = result in [HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CANT_RESOLVE,
+				HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_TIMEOUT, HTTPRequest.RESULT_NO_RESPONSE,
+				HTTPRequest.RESULT_CHUNKED_BODY_SIZE_MISMATCH] or response_code in [408, 500, 502, 503, 504]
+			connection_failed(transient)
 		return
 	if state == State.CHECKING:
 		var parser := JSON.new()
 		var parse_error := parser.parse(body.get_string_from_utf8())
 		var data = parser.data if parse_error == OK else null
 		if android:
-			if not data is Array:
+			if not data is Array or android_version_parts(current_version).is_empty():
 				fail("업데이트를 확인하지 못했습니다.")
 				return
 			release = select_android_release(data, current_version)
+			if release.is_empty() and has_newer_android_release(data, current_version):
+				fail("새 버전의 설치 파일을 확인하지 못했습니다. 나중에 다시 시도해 주세요.")
+				return
 		else:
 			if (channel == "stable" and (not data is Dictionary or not data.get("tag_name") is String or version_parts(str(data.get("tag_name")).trim_prefix("v")).is_empty())) or (channel == "beta" and not data is Array):
 				fail("업데이트를 확인하지 못했습니다.")
@@ -265,6 +328,12 @@ func _completed(result: int, response_code: int, _headers: PackedStringArray, bo
 	mark_ready()
 
 func mark_ready() -> void:
+	if android:
+		var settings := ConfigFile.new()
+		settings.load(settings_path)
+		settings.set_value("updates", "cached_version", release.version)
+		if settings.save(settings_path) != OK:
+			push_warning("Unable to store cached APK version.")
 	var ready := "v%s 업데이트 준비 완료" % release.version
 	set_status(State.READY, ready if android else ready + "\n적용 후 다시 시작합니다.")
 

@@ -5,7 +5,7 @@ const MAX_SAFE_COUNTER := 9_007_199_254_740_991
 const COURSE_ID := "continuous-40-v7"
 
 var path := "user://records.json"
-var data := {"version": 1, "deaths": 0, "attempts": 0, "clears": 0, "best_time": 0.0, "no_death": false, "secret": false, "music": true, "sfx": true, "muted": false}
+var data := {"version": 1, "deaths": 0, "attempts": 0, "clears": 0, "best_time": 0.0, "no_death": false, "secret": false, "music": true, "sfx": true, "muted": false, "touch_size": 1, "touch_opacity": 1, "vibration": true}
 var last_error := ""
 
 func _init(test_mode: bool = false) -> void:
@@ -33,9 +33,13 @@ func load_records() -> void:
 	if loaded.get("best_time") is float or loaded.get("best_time") is int:
 		var best := float(loaded.best_time)
 		data.best_time = best if is_finite(best) and best > 0 and best < float(MAX_SAFE_COUNTER) / 100.0 else 0.0
-	for key in ["no_death", "secret", "music", "sfx", "muted"]:
+	for key in ["no_death", "secret", "music", "sfx", "muted", "vibration"]:
 		if loaded.get(key) is bool:
 			data[key] = loaded[key]
+	for key in ["touch_size", "touch_opacity"]:
+		var setting = loaded.get(key)
+		if (setting is int or setting is float) and setting >= 0 and setting <= 2 and setting == int(setting):
+			data[key] = int(setting)
 	if loaded.get("legacy") is Dictionary:
 		data.legacy = loaded.legacy
 	if loaded.get("course", "meadow-v1") != COURSE_ID:

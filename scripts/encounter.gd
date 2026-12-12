@@ -113,7 +113,12 @@ func eruption(key: String, rect: Rect2, t: float, start: float, duration: float,
 		if not flags.has(sound_key):
 			flags[sound_key] = true
 			game.sound.effect("click")
-	danger(rect, t >= start and t < start + duration, Elements.Kind.TEETH)
+	var active := t >= start and t < start + duration
+	var fired := "eruption:" + key
+	if active and not flags.has(fired):
+		flags[fired] = true
+		game.sound.effect("trap")
+	danger(rect, active, Elements.Kind.TEETH)
 
 func closing_gate(key: String, x: float, t: float) -> void:
 	if not surfaces.has(key): make_surface(key, Rect2(x, 248, 24, 168), false, 0, Elements.Kind.CRUSHER)

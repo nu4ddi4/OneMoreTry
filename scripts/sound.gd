@@ -17,7 +17,7 @@ func _ready() -> void:
 		voice.volume_db = -13
 		add_child(voice)
 		voices.append(voice)
-	for key in ["jump", "death", "checkpoint", "crumble", "warning", "trap", "clear", "secret", "click"]:
+	for key in ["jump", "death", "checkpoint", "crumble", "trap", "clear", "secret", "click"]:
 		streams[key] = load("res://assets/audio/" + key + ".wav")
 	bgm.finished.connect(func():
 		if music_on:
@@ -41,6 +41,7 @@ func effect(key: String) -> void:
 		return
 	for voice in voices:
 		if not voice.playing:
+			voice.volume_db = -19 if key == "trap" else -13
 			voice.stream = streams[key]
 			voice.play()
 			return

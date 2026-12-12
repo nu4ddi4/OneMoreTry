@@ -135,6 +135,46 @@ func run() -> void:
 	await frames(10)
 	check(game.player.velocity.y < -250, "Buffered input jumps on landing")
 	Input.action_release("jump")
+	# A tap whose key was already released before touchdown must still launch at
+	# full height; only a key that is held may be cut when it comes up later.
+	await place(Vector2(600, 416))
+	Input.action_release("jump")
+	game.player.respawn(Vector2(600, 416 - 42))
+	var tap_released := false
+	for i in 90:
+		await frames(1)
+		if game.player.is_on_floor() and tap_released:
+			break
+		if not tap_released and game.player.position.y > 416 - 12:
+			Input.action_press("jump")
+			await frames(1)
+			Input.action_release("jump")
+			tap_released = true
+	min_y = 416
+	for i in 140:
+		await frames(1)
+		min_y = minf(min_y, game.player.position.y)
+	check(tap_released and 416 - min_y > 60, "Jump buffered and released before landing keeps its full height")
+	# A coyote jump carries the same already-released tap.
+	await place(Vector2(600, 416))
+	game.player.coyote = TryPlayer.COYOTE_TIME
+	game.player.jump_buffer = TryPlayer.BUFFER_TIME - 0.03
+	await frames(1)
+	check(game.player.velocity.y < -400, "Coyote jump with the key already released launches at full speed")
+	min_y = 416
+	for i in 140:
+		await frames(1)
+		min_y = minf(min_y, game.player.position.y)
+	check(416 - min_y > 60, "Coyote jump with the key already released keeps its full height")
+	await place(Vector2(600, 416))
+	Input.action_press("jump")
+	await frames(1)
+	Input.action_release("jump")
+	min_y = 416
+	for i in 140:
+		await frames(1)
+		min_y = minf(min_y, game.player.position.y)
+	check(416 - min_y < 45, "A deliberate tap on the ground still cuts to a short jump")
 	await place(Vector2(30, 416))
 	Input.action_press("move_left")
 	await frames(35)

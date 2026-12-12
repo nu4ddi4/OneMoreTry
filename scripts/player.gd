@@ -14,6 +14,9 @@ const JUMP_SPEED := -480.0
 const GRAVITY := 1300.0
 const COYOTE_TIME := 0.10
 const BUFFER_TIME := 0.12
+# Below this depth the pit has won; the body is still on screen and every lower
+# walkway (y=464, y=480) is above it.
+const FALL_LIMIT := 500.0
 
 var alive := true
 var enabled := false
@@ -51,7 +54,10 @@ func launch(speed: float = JUMP_SPEED) -> void:
 	velocity.y = speed
 	coyote = 0
 	jump_buffer = 0
-	jump_cut_available = speed == JUMP_SPEED
+	# Only a jump whose key is still held may be cut on release. A buffered or
+	# coyote jump carries a tap that was already released, so arming the cut here
+	# would shrink it on its own launch frame (17.9 px instead of 86.7 px).
+	jump_cut_available = speed == JUMP_SPEED and Input.is_action_pressed("jump")
 	floor_snap_length = 0
 	carrier = null
 	jumped.emit()
@@ -152,7 +158,7 @@ func _physics_process(delta: float) -> void:
 		land_squash = clampf(last_vertical_speed / 1800.0, 0.1, 0.35)
 		landed.emit(last_vertical_speed)
 	was_grounded = is_on_floor()
-	if position.y > 620:
+	if position.y > FALL_LIMIT:
 		die("fall")
 	queue_redraw()
 
@@ -163,8 +169,9 @@ func die(reason: String) -> void:
 	detach_chain()
 	carrier = null
 	velocity = Vector2.ZERO
+	# The body leaves the screen at once; the death burst owns the moment.
+	hide()
 	died.emit(reason)
-	queue_redraw()
 
 func respawn(at: Vector2) -> void:
 	detach_chain()
@@ -182,6 +189,7 @@ func respawn(at: Vector2) -> void:
 	alive = true
 	was_grounded = false
 	land_squash = 0.25
+	show()
 	queue_redraw()
 
 func hitbox() -> Rect2:
