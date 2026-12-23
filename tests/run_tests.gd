@@ -32,6 +32,10 @@ func run() -> void:
 	root.add_child(game)
 	await frames(3)
 	check(game.mode == OneMoreGame.Mode.MENU, "Title screen is the initial state")
+	game.toast("안내", 5)
+	check(game.toast_label.visible, "A message is shown on request")
+	game.show_menu()
+	check(not game.toast_label.visible, "Returning to the title menu hides a leftover message")
 	check(game.traps.size() == 40, "All forty course encounters are loaded")
 	# Global mute must not replace the independent music/effects preferences.
 	game.records.data.music = false

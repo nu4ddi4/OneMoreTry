@@ -76,6 +76,13 @@ func run() -> void:
 	game.updater.previous_apply_failed = true
 	check(not game.can_apply_automatically(),"A failed update is not automatically retried in a restart loop")
 	game.updater.previous_apply_failed = false
+	game.updater.release = {"version": "99.99.99", "filename": "OneMoreTry-v99.99.99-Windows-x64.zip", "sha256": "0".repeat(64), "size": 1234, "url": "https://updates.invalid/OneMoreTry-v99.99.99-Windows-x64.zip"}
+	game.updater.set_status(TryUpdater.State.AVAILABLE, "test")
+	game.update_automatic.button_pressed = false
+	game.update_automatic.button_pressed = true
+	check(game.updater.state == TryUpdater.State.DOWNLOADING, "Turning automatic updates on while an update is already available starts its download without re-checking")
+	game.updater.cancel()
+	game.updater.set_status(TryUpdater.State.READY, "test")
 	game.update_dialog.popup_centered(Vector2i(560,260))
 	await ticks(4)
 	check(harness.apply_calls == 0,"Changing settings in an open update dialog does not abruptly close the app")

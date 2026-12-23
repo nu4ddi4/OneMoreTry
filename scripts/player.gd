@@ -113,7 +113,7 @@ func _physics_process(delta: float) -> void:
 	var wall := wall_normal != Vector2.ZERO
 	if jump_buffer > 0 and coyote > 0:
 		launch()
-	elif fresh_jump and wall:
+	elif jump_buffer > 0 and wall:
 		launch()
 		velocity.x = wall_normal.x * 290
 		wall_lock = 0.16

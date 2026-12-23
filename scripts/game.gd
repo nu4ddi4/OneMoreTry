@@ -137,7 +137,10 @@ func build_updater() -> void:
 	update_automatic.toggled.connect(func(value: bool):
 		if updater.set_automatic_updates(value) and value:
 			updater.previous_apply_failed = false
-			updater.check_for_updates()
+			if updater.state == TryUpdater.State.AVAILABLE:
+				updater.download_update()
+			else:
+				updater.check_for_updates()
 		refresh_update_ui())
 	update_status = Label.new()
 	update_status.custom_minimum_size = Vector2(520, 60)
@@ -711,6 +714,7 @@ func show_menu() -> void:
 		trap.reset()
 	hud.hide()
 	toast_clock = 0
+	toast_label.hide()
 	sound.quiet(false)
 	clear_overlay()
 	art_texture(overlay, TITLE_ART, Vector2(166, 153), Vector2(628, 168))

@@ -28,6 +28,12 @@ func run() -> void:
 	game.player.respawn(Vector2(TryCourse.origin(14)+330,416))
 	await ticks(60)
 	check(game.player.alive and game.player.position.y < 360 and game.player.grip_wall_normal().x < -0.7, "The marked pillar still supports real upward climbing")
+	game.player.jump_buffer = TryPlayer.BUFFER_TIME - 0.03
+	await ticks(1)
+	check(game.player.velocity.x < -200 and game.player.velocity.y < -300, "A buffered jump still wall-jumps from the marked pillar")
+	# Re-establish the grip for the fresh-press wall jump below.
+	game.player.respawn(Vector2(TryCourse.origin(14)+330,416))
+	await ticks(60)
 	Input.action_press("jump")
 	await ticks(2)
 	check(game.player.velocity.x < -200 and game.player.velocity.y < -300, "The marked pillar retains its deliberate wall jump")
