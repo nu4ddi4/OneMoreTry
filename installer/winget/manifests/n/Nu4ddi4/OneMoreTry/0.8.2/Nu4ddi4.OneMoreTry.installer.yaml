@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+PackageIdentifier: Nu4ddi4.OneMoreTry
+PackageVersion: 0.8.2
+InstallerType: inno
+Scope: user
+UpgradeBehavior: install
+AppsAndFeaturesEntries:
+  - DisplayName: One More Try!
+    Publisher: One More Try!
+    ProductCode: '{8B5C1547-21FA-47B4-B183-B0CF8AA2F502}_is1'
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/nu4ddi4/OneMoreTry/releases/download/v0.8.2/OneMoreTry-v0.8.2-Windows-x64-Setup.exe
+    InstallerSha256: 1910054CBBBA0DE8821A243BFB3E752445775598DA21FC946C3C83BEB9F95F5C
+ManifestType: installer
+ManifestVersion: 1.28.0

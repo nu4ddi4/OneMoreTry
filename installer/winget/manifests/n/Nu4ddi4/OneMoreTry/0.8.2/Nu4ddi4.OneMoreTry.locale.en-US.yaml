@@ -1,10 +1,12 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.10.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.28.0.schema.json
 PackageIdentifier: Nu4ddi4.OneMoreTry
-PackageVersion: 0.8.0
+PackageVersion: 0.8.2
 PackageLocale: en-US
 Publisher: One More Try!
+PublisherUrl: https://github.com/nu4ddi4/OneMoreTry
 PackageName: One More Try!
+PackageUrl: https://github.com/nu4ddi4/OneMoreTry
 License: Not specified
 ShortDescription: A side-scrolling precision platformer with forty trap encounters
 ManifestType: locale
-ManifestVersion: 1.10.0
+ManifestVersion: 1.28.0

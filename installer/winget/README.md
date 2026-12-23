@@ -8,9 +8,9 @@ Windows에서 프로젝트를 내려받아 PowerShell을 엽니다. 레지스트
 
 ```powershell
 winget install --id Microsoft.WingetCreate --exact
-$manifest = '.\installer\winget\manifests\n\Nu4ddi4\OneMoreTry\0.8.0'
+$manifest = '.\installer\winget\manifests\n\Nu4ddi4\OneMoreTry\0.8.2'
 winget validate --manifest $manifest
-wingetcreate submit --prtitle 'New package: Nu4ddi4.OneMoreTry version 0.8.0' $manifest
+wingetcreate submit --prtitle 'New package: Nu4ddi4.OneMoreTry version 0.8.2' $manifest
 ```
 
 로그인이 필요하면 WinGet Create의 GitHub 인증 안내를 따릅니다. Microsoft의 검증과 병합이 끝나면 공식 소스에서 설치할 수 있습니다.
