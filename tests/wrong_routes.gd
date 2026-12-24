@@ -78,6 +78,9 @@ func run() -> void:
 				stop()
 				while game.run_deaths == 0 and game.traps[21].clock - game.traps[21].auxiliary < 0.25: await tick()
 				await press_jump(45)
+			23:
+				await go(300)
+				stop()
 			27:
 				await go(166)
 				await wait_until(0.5)

@@ -331,7 +331,8 @@ func _physics_process(delta: float) -> void:
 			else: held = 0
 			if held >= 0.4: flags.open = true
 			gate("b", 368, flags.get("open", false))
-			danger(Rect2(264, 320, 80, 96), started and clock > 2.2)
+			# Retract after the strike so a missed plate can be tried again from the exit.
+			danger(Rect2(264, 320, 80, 96), started and clock > 2.2 and clock < 2.6)
 			# The next obstacle continues above the pit rather than returning to flat ground.
 		24:
 			danger(Rect2(344, 200, 96, 18), true, Elements.Kind.BEAM)
