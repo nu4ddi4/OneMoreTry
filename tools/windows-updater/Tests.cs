@@ -114,8 +114,18 @@ public static class UpdaterTests
             return helper.ExitCode;
         }
     }
+    static void LockedStartupMarker()
+    {
+        string install = Path.Combine(root, "locked-marker");
+        Directory.CreateDirectory(install);
+        File.Copy(typeof(UpdaterTests).Assembly.Location, Path.Combine(install, Patcher.Game));
+        var job = new Handoff { InstallDir = install, RestartArguments = new[] { "--write-locked-marker", root } };
+        Patcher.Restart(job, root, "0.6.0");
+        Check(!Directory.GetFiles(root, "ready-*").Any(), "Restart waits for a legacy game to release its startup marker before acknowledging it");
+    }
     static void NativeIntegration(string source)
     {
+        LockedStartupMarker();
         string install = Path.Combine(root,"네이티브 설치 경로"); Directory.CreateDirectory(install);
         foreach(string file in Directory.GetFiles(source)) File.Copy(file,Path.Combine(install,Path.GetFileName(file)));
         var target = Json.Read<Manifest>(Path.Combine(source,Patcher.ManifestFile));
@@ -142,6 +152,19 @@ public static class UpdaterTests
     }
     public static int Main(string[] args)
     {
+        if (args.Length == 4 && args[0] == "--write-locked-marker")
+        {
+            string token = args[3].Substring("--update-ready-token=".Length);
+            using (var stream = new FileStream(Path.Combine(args[1], "ready-" + token), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream))
+            {
+                writer.Write("0.6.0");
+                writer.Flush();
+                Thread.Sleep(600);
+            }
+            Thread.Sleep(500);
+            return 0;
+        }
         root=Path.Combine(Path.GetTempPath(),"OneMoreTry-updater-"+Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
         try { UnitTests(); if(args.Length==1) NativeIntegration(Path.GetFullPath(args[0])); Console.WriteLine("Updater helper: "+checks+" checks, 0 failures"); return 0; }
         catch(Exception error) { Console.Error.WriteLine(error); return 1; }

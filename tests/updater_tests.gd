@@ -136,6 +136,7 @@ func run() -> void:
 		check(updater.state == Updater.State.FAILED, "Invalid JSON shows a recoverable failure")
 		await fetch_metadata("/unavailable")
 		check(updater.state == Updater.State.FAILED, "Rate limiting shows a recoverable failure")
+		check(updater.releases_page() == Updater.RELEASES_PAGE + "/latest", "Stable recovery opens the fixed latest release page")
 		await fetch_metadata("/missing")
 		check(updater.state == Updater.State.CURRENT, "No published stable release leaves the game usable")
 		for endpoint in ["/package", "/tampered", "/truncated", "/oversized"]:
@@ -160,6 +161,16 @@ func run() -> void:
 			else:
 				check(updater.state == Updater.State.FAILED, "Reject bad downloaded bytes: " + endpoint)
 			check(not FileAccess.file_exists(updater.package_path + ".part"), "Partial download is cleaned up")
+		for endpoint in ["/intermittent", "/busy"]:
+			updater.release = selected.duplicate()
+			updater.release.filename = "test-updater.zip"
+			updater.release.url = fixture_url + endpoint
+			updater.set_status(Updater.State.AVAILABLE, "test")
+			updater.download_update()
+			await wait_for_request()
+			var expected := Updater.State.READY if endpoint == "/intermittent" else Updater.State.FAILED
+			check(updater.request_retried and updater.state == expected, "Transient HTTP failure is retried exactly once: " + endpoint)
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(updater.package_path))
 		updater.release.url = fixture_url + "/slow"
 		updater.set_status(Updater.State.AVAILABLE, "test")
 		updater.download_update()

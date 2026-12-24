@@ -18,6 +18,21 @@ const PixelHud = preload("res://scripts/pixel_hud.gd")
 const TITLE_ART = preload("res://assets/art/brass_title.png")
 const CURSOR_ART = preload("res://assets/art/brass_cursor.png")
 const DESIGN_SIZE := Vector2(960, 540)
+const DEATH_TAUNTS := [
+	"이번엔 될 줄 알았지?",
+	"해설도 방금은 할 말이 없대.",
+	"바닥이 또 이겼습니다.",
+	"함정이 이제 출석 체크도 해 줍니다.",
+	"방금 건 예고편이었죠?",
+	"게임이 사망 횟수로 새 기록 쓰는 중.",
+	"한 번만 더라며.",
+	"박수는 생략하겠습니다.",
+]
+const DEATH_MILESTONES := {
+	10: "아직 워밍업이라고 해 둘게요.",
+	50: "여기까지 오느라 수고했어요. 숫자만요.",
+	100: "세 자리 기념. 함정이 개근상을 준비했습니다.",
+}
 
 enum Mode { MENU, PLAYING, PAUSED, CLEAR, RECORDS }
 var mode: Mode = Mode.MENU
@@ -45,6 +60,10 @@ var overlay: Control
 var pixel_hud: PixelHud
 var toast_label: Label
 var toast_clock := 0.0
+var death_notice: Panel
+var death_notice_count: Label
+var death_notice_message: Label
+var death_notice_clock := 0.0
 var new_best := false
 var test_mode := false
 var updater: TryUpdater
@@ -53,6 +72,7 @@ var update_button: Button
 var update_channel: OptionButton
 var update_status: Label
 var update_automatic: CheckButton
+var update_releases: Button
 var update_apply_queued := false
 var version_label: Label
 var quit_dialog: ConfirmationDialog
@@ -146,6 +166,10 @@ func build_updater() -> void:
 	update_status.custom_minimum_size = Vector2(520, 60)
 	update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(update_status)
+	update_releases = update_dialog.add_button("릴리스 열기", true)
+	update_releases.pressed.connect(func():
+		if OS.shell_open(updater.releases_page()) != OK:
+			update_status.text = "브라우저를 열지 못했습니다.")
 	update_dialog.add_cancel_button("닫기").pressed.connect(updater.cancel)
 	update_dialog.close_requested.connect(updater.cancel)
 	update_dialog.confirmed.connect(confirm_update)
@@ -174,7 +198,7 @@ func confirm_update() -> void:
 func show_updates() -> void:
 	refresh_update_ui()
 	update_dialog.popup_centered(Vector2i(560, 260))
-	if updater.state in [TryUpdater.State.IDLE, TryUpdater.State.FAILED, TryUpdater.State.CURRENT]:
+	if updater.state in [TryUpdater.State.IDLE, TryUpdater.State.CURRENT]:
 		updater.check_for_updates()
 
 func refresh_update_ui() -> void:
@@ -183,6 +207,7 @@ func refresh_update_ui() -> void:
 	update_automatic.set_pressed_no_signal(updater.automatic_updates)
 	update_automatic.disabled = updater.state == TryUpdater.State.APPLYING
 	update_channel.disabled = updater.state == TryUpdater.State.APPLYING
+	update_releases.visible = updater.state == TryUpdater.State.FAILED
 	var action := update_dialog.get_ok_button()
 	action.disabled = updater.state in [TryUpdater.State.CHECKING, TryUpdater.State.DOWNLOADING, TryUpdater.State.APPLYING]
 	match updater.state:
@@ -193,7 +218,10 @@ func refresh_update_ui() -> void:
 		_:
 			action.text = "다시 확인"
 	if is_instance_valid(update_button):
-		update_button.text = "새 버전" if updater.state in [TryUpdater.State.AVAILABLE, TryUpdater.State.READY] else "업데이트"
+		match updater.state:
+			TryUpdater.State.AVAILABLE, TryUpdater.State.READY: update_button.text = "새 버전"
+			TryUpdater.State.FAILED: update_button.text = "업데이트 오류"
+			_: update_button.text = "업데이트"
 
 func supports_automatic_updates() -> bool:
 	return OS.get_name() == "Windows" and not OS.has_feature("editor") and not test_mode
@@ -275,6 +303,8 @@ func interaction_enabled() -> bool:
 
 func start_run() -> void:
 	mode = Mode.PLAYING
+	death_notice_clock = 0
+	death_notice.hide()
 	toast_clock = 0
 	toast_label.hide()
 	checkpoint_index = -1
@@ -329,6 +359,8 @@ func _process(delta: float) -> void:
 	# A message must not stay on screen while the world is held still.
 	toast_clock = maxf(0, toast_clock - delta)
 	toast_label.visible = toast_clock > 0
+	death_notice_clock = maxf(0, death_notice_clock - delta)
+	death_notice.visible = mode == Mode.PLAYING and death_notice_clock > 0
 	if mode == Mode.PAUSED or mode == Mode.RECORDS:
 		return
 	shake = move_toward(shake, 0.0, delta * 24)
@@ -404,11 +436,20 @@ func on_death(reason: String) -> void:
 	run_deaths += 1
 	records.data.deaths += 1
 	save_records()
+	show_death_notice()
 	# A fall is the whole death animation, so it returns to the checkpoint sooner.
 	respawn_timer = 0.20 if reason == "fall" else 0.38
 	shake = 4.0
 	sound.effect("death")
 	death_burst(reason)
+
+func show_death_notice() -> void:
+	var milestone := DEATH_MILESTONES.has(run_deaths)
+	death_notice_count.text = "사망 %d회" % run_deaths
+	death_notice_message.text = DEATH_MILESTONES.get(run_deaths, DEATH_TAUNTS[(run_deaths - 1) % DEATH_TAUNTS.size()])
+	death_notice.add_theme_stylebox_override("panel", Art.box(INK, GOLD if milestone else Art.ORANGE, 4))
+	death_notice_clock = 2.2 if milestone else 1.25
+	death_notice.show()
 
 # The traveler breaks into tumbling pixel chunks. The burst is authored per death
 # kind so a pit death is still readable in the short window before the respawn.
@@ -524,6 +565,7 @@ func layout_screen() -> void:
 	hud.position = -ui.position
 	hud.size = visible_size
 	toast_label.position.y = 64 - ui.position.y
+	death_notice.position.y = 110 - ui.position.y
 	if is_instance_valid(version_label):
 		version_label.position = Vector2(65, visible_size.y - 32) - ui.position
 	if is_instance_valid(update_button):
@@ -685,6 +727,13 @@ func build_ui() -> void:
 	toast_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	toast_label.add_theme_stylebox_override("normal", Art.box(CREAM, Art.BRASS))
 	toast_label.hide()
+	death_notice = panel(ui, Vector2(200, 110), Vector2(560, 76))
+	death_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	death_notice_count = text(death_notice, "", Vector2(16, 9), Vector2(528, 24), 15, GOLD)
+	death_notice_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	death_notice_message = text(death_notice, "", Vector2(16, 33), Vector2(528, 34), 22)
+	death_notice_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	death_notice.hide()
 	overlay = Control.new()
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(overlay)
@@ -704,6 +753,8 @@ static func format_time(seconds: float) -> String:
 
 func show_menu() -> void:
 	mode = Mode.MENU
+	death_notice_clock = 0
+	death_notice.hide()
 	particles.clear()
 	player.enabled = false
 	player.respawn(Vector2(100, 416))

@@ -96,9 +96,12 @@ func run() -> void:
 	game.records.path = "user://missing-auto-records/sub/records.json"
 	game.apply_update(true)
 	check(game.updater.state == TryUpdater.State.FAILED,"Failed record saving blocks both application and app exit")
+	game.show_updates()
+	check(game.updater.state == TryUpdater.State.FAILED and game.update_releases.visible, "Opening update settings keeps the failure visible and offers the release page")
+	game.update_dialog.hide()
 	game.updater.set_status(TryUpdater.State.READY,"test")
 	game.refresh_update_ui()
-	check(game.update_dialog.get_ok_button().text == "적용하고 다시 시작" and game.update_automatic.button_pressed,"Update dialog exposes the saved preference and restart action")
+	check(game.update_dialog.get_ok_button().text == "적용하고 다시 시작" and game.update_automatic.button_pressed and not game.update_releases.visible,"Update dialog exposes the saved preference and restart action")
 	game.queue_free()
 	await process_frame
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://auto-ui-records.json"))

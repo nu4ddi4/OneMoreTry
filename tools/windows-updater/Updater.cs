@@ -241,16 +241,33 @@ namespace OneMoreTry.Update
             if (process == null) throw new IOException("Cannot restart game");
             using (process)
             {
-                var watch = Stopwatch.StartNew();
-                while (watch.ElapsedMilliseconds < 20000)
+                bool readyConfirmed = false;
+                try
                 {
-                    if (File.Exists(ready) && File.ReadAllText(ready).Trim() == expectedVersion)
-                    { File.Delete(ready); return; }
-                    if (process.HasExited) throw new IOException("Updated game exited before startup completed");
-                    Thread.Sleep(100);
+                    var watch = Stopwatch.StartNew();
+                    while (watch.ElapsedMilliseconds < 20000)
+                    {
+                        // Older builds can still have the marker open while writing it.
+                        try { readyConfirmed = File.Exists(ready) && File.ReadAllText(ready).Trim() == expectedVersion; }
+                        catch (IOException) { }
+                        if (readyConfirmed) return;
+                        if (process.HasExited) throw new IOException("Updated game exited before startup completed");
+                        Thread.Sleep(100);
+                    }
+                    throw new IOException("Updated game did not finish startup");
                 }
-                process.Kill(); process.WaitForExit(5000);
-                throw new IOException("Updated game did not finish startup");
+                finally
+                {
+                    if (!readyConfirmed && !process.HasExited)
+                    {
+                        try { process.Kill(); }
+                        catch (InvalidOperationException) { if (!process.HasExited) throw; }
+                        process.WaitForExit(5000);
+                    }
+                    try { File.Delete(ready); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
             }
         }
     }

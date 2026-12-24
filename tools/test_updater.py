@@ -10,6 +10,8 @@ PAYLOAD = b"test update payload\n"
 
 
 class Fixture(BaseHTTPRequestHandler):
+    intermittent_requests = 0
+
     def log_message(self, *_args):
         pass
 
@@ -39,6 +41,12 @@ class Fixture(BaseHTTPRequestHandler):
             body = b"invalid JSON"
         elif self.path == "/unavailable":
             status = 403
+        elif self.path == "/intermittent":
+            Fixture.intermittent_requests += 1
+            if Fixture.intermittent_requests == 1:
+                status = 503
+        elif self.path == "/busy":
+            status = 502
         elif self.path == "/missing":
             status = 404
         elif self.path == "/tampered":

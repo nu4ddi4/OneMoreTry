@@ -7,6 +7,7 @@ const REPOSITORY := "nu4ddi4/OneMoreTry"
 const LATEST_URL := "https://api.github.com/repos/" + REPOSITORY + "/releases/latest"
 const BETA_URL := "https://api.github.com/repos/" + REPOSITORY + "/releases?per_page=100"
 const DOWNLOAD_BASE := "https://github.com/" + REPOSITORY + "/releases/download/"
+const RELEASES_PAGE := "https://github.com/" + REPOSITORY + "/releases"
 const MAX_PACKAGE_SIZE := 256 * 1024 * 1024
 const CACHE_DIR := "user://updates"
 enum State { IDLE, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, READY, APPLYING, FAILED }
@@ -17,6 +18,10 @@ var current_version: String = ProjectSettings.get_setting("application/config/ve
 var release: Dictionary = {}
 var package_path := ""
 var request: HTTPRequest
+var retry_timer: Timer
+var request_url := ""
+var request_headers := PackedStringArray()
+var request_retried := false
 var progress_clock := 0.0
 var channel: String = ProjectSettings.get_setting("application/config/release_channel", "stable")
 var automatic_download := false
@@ -41,6 +46,10 @@ func _ready() -> void:
 	request.max_redirects = 5
 	add_child(request)
 	request.request_completed.connect(_completed)
+	retry_timer = Timer.new()
+	retry_timer.one_shot = true
+	retry_timer.timeout.connect(send_request)
+	add_child(retry_timer)
 
 static func version_parts(value: String) -> PackedInt64Array:
 	var pattern := RegEx.new()
@@ -112,6 +121,9 @@ static func select_release(data: Variant, installed: String, selected_channel: S
 func feed_url() -> String:
 	return BETA_URL if channel == "beta" else LATEST_URL
 
+func releases_page() -> String:
+	return RELEASES_PAGE if channel == "beta" else RELEASES_PAGE + "/latest"
+
 func set_channel(value: String) -> bool:
 	if value not in ["stable", "beta"]:
 		return false
@@ -125,6 +137,7 @@ func set_channel(value: String) -> bool:
 		fail("설정을 저장하지 못했습니다.")
 		return false
 	request.cancel_request()
+	retry_timer.stop()
 	remove_partial()
 	release.clear()
 	package_path = ""
@@ -145,10 +158,11 @@ func check_for_updates() -> void:
 	request.download_file = ""
 	request.body_size_limit = 16 * 1024 * 1024
 	request.timeout = 15
+	request_url = feed_url()
+	request_headers = PackedStringArray(["Accept: application/vnd.github+json", "User-Agent: OneMoreTry/" + current_version, "X-GitHub-Api-Version: 2022-11-28"])
+	request_retried = false
 	set_status(State.CHECKING, "업데이트 확인 중")
-	var error := request.request(feed_url(), ["Accept: application/vnd.github+json", "User-Agent: OneMoreTry/" + current_version, "X-GitHub-Api-Version: 2022-11-28"])
-	if error != OK:
-		fail("연결하지 못했습니다. 다시 시도해 주세요.")
+	send_request()
 
 func download_update() -> void:
 	if state != State.AVAILABLE:
@@ -164,12 +178,20 @@ func download_update() -> void:
 	request.download_file = package_path + ".part"
 	request.body_size_limit = release.size
 	request.timeout = 300
+	request_url = release.url
+	request_headers = PackedStringArray(["User-Agent: OneMoreTry/" + current_version])
+	request_retried = false
 	set_status(State.DOWNLOADING, "다운로드 중")
-	if request.request(release.url, ["User-Agent: OneMoreTry/" + current_version]) != OK:
-		fail("다운로드하지 못했습니다. 다시 시도해 주세요.")
+	send_request()
+
+func send_request() -> void:
+	if state not in [State.CHECKING, State.DOWNLOADING]:
+		return
+	if request.request(request_url, request_headers) != OK:
+		fail("연결하지 못했습니다. 다시 시도해 주세요.")
 
 func _process(delta: float) -> void:
-	if state != State.DOWNLOADING:
+	if state != State.DOWNLOADING or not retry_timer.is_stopped():
 		return
 	progress_clock += delta
 	if progress_clock >= 0.2:
@@ -181,6 +203,13 @@ func _completed(result: int, response_code: int, _headers: PackedStringArray, bo
 	if state not in [State.CHECKING, State.DOWNLOADING]:
 		return
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		var transient := response_code in [408, 500, 502, 503, 504] or (response_code in [0, 200] and result in [HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CANT_RESOLVE, HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_NO_RESPONSE, HTTPRequest.RESULT_TIMEOUT])
+		if transient and not request_retried and not request_url.is_empty():
+			request_retried = true
+			remove_partial()
+			retry_timer.start(2.0)
+			set_status(state, "연결이 끊겨 다시 시도하는 중")
+			return
 		if state == State.CHECKING and response_code == 404:
 			set_status(State.CURRENT, "업데이트가 없습니다.")
 		else:
@@ -259,10 +288,16 @@ func acknowledge_restart() -> void:
 		if not argument.begins_with("--update-ready-token="): continue
 		var token := argument.trim_prefix("--update-ready-token=")
 		if token.length() != 32 or not token.is_valid_hex_number(): continue
-		var marker := FileAccess.open(CACHE_DIR.path_join("ready-" + token),FileAccess.WRITE)
-		if marker:
-			marker.store_string(current_version)
-			marker.close()
+		var marker_path := CACHE_DIR.path_join("ready-" + token)
+		var partial_path := marker_path + ".tmp"
+		var marker := FileAccess.open(partial_path, FileAccess.WRITE)
+		if marker == null: continue
+		marker.store_string(current_version)
+		marker.flush()
+		var error := marker.get_error()
+		marker.close()
+		if error != OK or DirAccess.rename_absolute(ProjectSettings.globalize_path(partial_path), ProjectSettings.globalize_path(marker_path)) != OK:
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(partial_path))
 
 func prepare_apply() -> String:
 	if state != State.READY or not verify_package(package_path):
@@ -304,6 +339,7 @@ func cancel() -> void:
 	if state not in [State.CHECKING, State.DOWNLOADING]:
 		return
 	request.cancel_request()
+	retry_timer.stop()
 	remove_partial()
 	set_status(State.IDLE, "취소했습니다.")
 
@@ -312,6 +348,7 @@ func remove_partial() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(package_path + ".part"))
 
 func fail(value: String) -> void:
+	retry_timer.stop()
 	remove_partial()
 	set_status(State.FAILED, value)
 

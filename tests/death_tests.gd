@@ -163,12 +163,25 @@ func run() -> void:
 	await fresh_run(Vector2(600, 416))
 	game.player.die("hazard")
 	check(not game.particles.is_empty(), "A burst is on screen before the retry")
+	check(game.death_notice.visible and game.death_notice_count.text == "사망 1회" and game.death_notice_message.text == OneMoreGame.DEATH_TAUNTS[0], "An ordinary death shows its taunt and current run count")
+	check(game.death_notice.mouse_filter == Control.MOUSE_FILTER_IGNORE, "The death notice cannot block gameplay input")
 	game.retry_run()
 	await ticks(1)
 	check(game.player.alive and game.particles.is_empty() and game.death_flash == 0.0, "Retrying mid-death clears the burst and the flash")
 	check(game.player.visible and game.player.position.distance_to(game.spawn_point) < 4, "The retried body is drawn at the checkpoint")
 	await ticks(30)
 	check(game.particles.is_empty(), "No chunk survives into the retried run")
+	check(game.death_notice.visible, "The non-modal taunt stays readable after respawn")
+	await ticks(130)
+	check(not game.death_notice.visible, "The taunt disappears on its own")
+	for milestone in [10, 50, 100]:
+		game.run_deaths = milestone - 1
+		game.player.die("hazard")
+		check(game.death_notice_count.text == "사망 %d회" % milestone and game.death_notice_message.text == OneMoreGame.DEATH_MILESTONES[milestone], "Milestone %d shows its own taunt" % milestone)
+		game.respawn()
+		await ticks(1)
+	game.start_run()
+	check(not game.death_notice.visible and game.run_deaths == 0, "Starting a new run clears the old death notice and count")
 
 	# --- inspector travel sweeps a burst that is still on screen ---
 	await fresh_run(Vector2(600, 416))
