@@ -163,7 +163,7 @@ func run() -> void:
 	await fresh_run(Vector2(600, 416))
 	game.player.die("hazard")
 	check(not game.particles.is_empty(), "A burst is on screen before the retry")
-	check(game.death_notice.visible and game.death_notice_count.text == "사망 1회" and game.death_notice_message.text == OneMoreGame.DEATH_TAUNTS[0], "An ordinary death shows its taunt and current run count")
+	check(not game.death_notice.visible and game.run_deaths == 1, "An ordinary death counts without showing a taunt")
 	check(game.death_notice.mouse_filter == Control.MOUSE_FILTER_IGNORE, "The death notice cannot block gameplay input")
 	game.retry_run()
 	await ticks(1)
@@ -171,15 +171,24 @@ func run() -> void:
 	check(game.player.visible and game.player.position.distance_to(game.spawn_point) < 4, "The retried body is drawn at the checkpoint")
 	await ticks(30)
 	check(game.particles.is_empty(), "No chunk survives into the retried run")
-	check(game.death_notice.visible, "The non-modal taunt stays readable after respawn")
-	await ticks(130)
-	check(not game.death_notice.visible, "The taunt disappears on its own")
 	for milestone in [10, 50, 100]:
 		game.run_deaths = milestone - 1
 		game.player.die("hazard")
 		check(game.death_notice_count.text == "사망 %d회" % milestone and game.death_notice_message.text == OneMoreGame.DEATH_MILESTONES[milestone], "Milestone %d shows its own taunt" % milestone)
 		game.respawn()
 		await ticks(1)
+	check(game.death_notice.visible, "A milestone notice stays readable after respawn")
+	var initial_y := game.death_notice.position.y
+	var initial_alpha := game.death_notice.modulate.a
+	game.player.die("hazard")
+	check(game.death_notice_count.text == "사망 100회", "An ordinary death does not replace a visible milestone notice")
+	await ticks(220)
+	check(game.death_notice.visible and game.death_notice.position.y < initial_y and game.death_notice.modulate.a < initial_alpha, "The milestone floats up and becomes transparent before disappearing")
+	await ticks(60)
+	check(not game.death_notice.visible, "The taunt disappears on its own")
+	game.run_deaths = 109
+	game.player.die("hazard")
+	check(game.death_notice.visible and game.death_notice_count.text == "사망 110회" and game.death_notice_message.text in OneMoreGame.DEATH_TAUNTS, "The ten-death cadence continues after the special milestones")
 	game.start_run()
 	check(not game.death_notice.visible and game.run_deaths == 0, "Starting a new run clears the old death notice and count")
 

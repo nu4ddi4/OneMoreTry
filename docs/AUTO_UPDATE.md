@@ -10,6 +10,8 @@ Windows 배포본은 실행할 때 선택 채널을 확인한다. 새 ZIP의 크
 
 버전 규칙은 숫자 비교 후 동일 숫자에서 beta < stable다. 채널 전환으로 다운그레이드하지 않으며, 최신 태그에 ZIP/유효한 digest가 없으면 오류로 표시한다. 다운로드 중 설정을 끄면 요청/부분 파일을 취소한다. 채널 변경은 이전 채널의 준비 파일 선택을 버리며 자동 설정을 초기화하지 않는다.
 
+정식 채널은 GitHub Releases의 `latest/download/OneMoreTry-update.json`에서 먼저 버전과 ZIP 크기·SHA-256을 읽는다. 공개 전에 GitHub가 확인한 ZIP 자산 정보로 이 파일을 만들며, 파일이 없거나 읽을 수 없으면 기존 GitHub API로 확인한다. 베타 채널은 API 목록에서 계속 베타 릴리스를 선택한다.
+
 ## 네이티브 교체
 
 `tools/windows-updater/Updater.cs`는 Windows .NET Framework 컴파일러로 `OneMoreTry.Update.exe`를 만든다. 엔진은 Godot Standard/GDScript를 유지한다. 게임은 도구를 `user://updates/apply-PID-TICKS/`로 복사하고 `handoff.json`을 전달한다. 전달 값은 설치 경로, ZIP 경로/크기/SHA, 현재/목표 버전, 채널과 부모 PID다. 릴리스의 임의 URL이나 명령 문자열을 실행하지 않는다.

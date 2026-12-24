@@ -8,6 +8,7 @@ const LATEST_URL := "https://api.github.com/repos/" + REPOSITORY + "/releases/la
 const BETA_URL := "https://api.github.com/repos/" + REPOSITORY + "/releases?per_page=100"
 const DOWNLOAD_BASE := "https://github.com/" + REPOSITORY + "/releases/download/"
 const RELEASES_PAGE := "https://github.com/" + REPOSITORY + "/releases"
+const STABLE_MANIFEST_URL := RELEASES_PAGE + "/latest/download/OneMoreTry-update.json"
 const MAX_PACKAGE_SIZE := 256 * 1024 * 1024
 const CACHE_DIR := "user://updates"
 enum State { IDLE, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, READY, APPLYING, FAILED }
@@ -22,6 +23,7 @@ var retry_timer: Timer
 var request_url := ""
 var request_headers := PackedStringArray()
 var request_retried := false
+var checking_manifest := false
 var progress_clock := 0.0
 var channel: String = ProjectSettings.get_setting("application/config/release_channel", "stable")
 var automatic_download := false
@@ -121,6 +123,9 @@ static func select_release(data: Variant, installed: String, selected_channel: S
 func feed_url() -> String:
 	return BETA_URL if channel == "beta" else LATEST_URL
 
+func stable_manifest_url() -> String:
+	return STABLE_MANIFEST_URL
+
 func releases_page() -> String:
 	return RELEASES_PAGE if channel == "beta" else RELEASES_PAGE + "/latest"
 
@@ -155,11 +160,17 @@ func check_for_updates() -> void:
 	if state in [State.CHECKING, State.DOWNLOADING, State.READY, State.APPLYING]:
 		return
 	release.clear()
+	request_metadata(channel == "stable")
+
+func request_metadata(use_manifest: bool) -> void:
+	checking_manifest = use_manifest
 	request.download_file = ""
-	request.body_size_limit = 16 * 1024 * 1024
-	request.timeout = 15
-	request_url = feed_url()
-	request_headers = PackedStringArray(["Accept: application/vnd.github+json", "User-Agent: OneMoreTry/" + current_version, "X-GitHub-Api-Version: 2022-11-28"])
+	request.body_size_limit = 64 * 1024 if use_manifest else 16 * 1024 * 1024
+	request.timeout = 8 if use_manifest else 15
+	request_url = stable_manifest_url() if use_manifest else feed_url()
+	request_headers = PackedStringArray(["User-Agent: OneMoreTry/" + current_version])
+	if not use_manifest:
+		request_headers.append_array(["Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28"])
 	request_retried = false
 	set_status(State.CHECKING, "업데이트 확인 중")
 	send_request()
@@ -188,7 +199,10 @@ func send_request() -> void:
 	if state not in [State.CHECKING, State.DOWNLOADING]:
 		return
 	if request.request(request_url, request_headers) != OK:
-		fail("연결하지 못했습니다. 다시 시도해 주세요.")
+		if state == State.CHECKING and checking_manifest:
+			request_metadata(false)
+		else:
+			fail("업데이트 요청을 시작하지 못했습니다.")
 
 func _process(delta: float) -> void:
 	if state != State.DOWNLOADING or not retry_timer.is_stopped():
@@ -203,6 +217,9 @@ func _completed(result: int, response_code: int, _headers: PackedStringArray, bo
 	if state not in [State.CHECKING, State.DOWNLOADING]:
 		return
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		if state == State.CHECKING and checking_manifest:
+			request_metadata(false)
+			return
 		var transient := response_code in [408, 500, 502, 503, 504] or (response_code in [0, 200] and result in [HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CANT_RESOLVE, HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_NO_RESPONSE, HTTPRequest.RESULT_TIMEOUT])
 		if transient and not request_retried and not request_url.is_empty():
 			request_retried = true
@@ -213,14 +230,18 @@ func _completed(result: int, response_code: int, _headers: PackedStringArray, bo
 		if state == State.CHECKING and response_code == 404:
 			set_status(State.CURRENT, "업데이트가 없습니다.")
 		else:
-			fail("다운로드하지 못했습니다. 연결을 확인해 주세요.")
+			var phase := "업데이트 확인 실패" if state == State.CHECKING else "업데이트 다운로드 실패"
+			fail("%s (%s)" % [phase, request_error(result, response_code)])
 		return
 	if state == State.CHECKING:
 		var parser := JSON.new()
 		var parse_error := parser.parse(body.get_string_from_utf8())
 		var data = parser.data if parse_error == OK else null
-		if (channel == "stable" and (not data is Dictionary or not data.get("tag_name") is String or version_parts(str(data.get("tag_name")).trim_prefix("v")).is_empty())) or (channel == "beta" and not data is Array):
-			fail("업데이트를 확인하지 못했습니다.")
+		if (channel == "stable" and release_version(data, channel).is_empty()) or (channel == "beta" and not data is Array):
+			if checking_manifest:
+				request_metadata(false)
+			else:
+				fail("업데이트 정보를 읽지 못했습니다.")
 			return
 		release = select_release(data, current_version, channel)
 		if not release.is_empty():
@@ -228,7 +249,10 @@ func _completed(result: int, response_code: int, _headers: PackedStringArray, bo
 			if automatic_download:
 				download_update()
 		elif is_newer(newest_version(data, channel), current_version):
-			fail("나중에 다시 확인해 주세요.")
+			if checking_manifest:
+				request_metadata(false)
+			else:
+				fail("업데이트 파일 정보를 찾지 못했습니다.")
 		else:
 			set_status(State.CURRENT, "업데이트가 없습니다. (v%s)" % current_version)
 		return
@@ -243,6 +267,17 @@ func _completed(result: int, response_code: int, _headers: PackedStringArray, bo
 		fail("파일을 저장하지 못했습니다.")
 		return
 	mark_ready()
+
+static func request_error(result: int, response_code: int) -> String:
+	if response_code > 0 and response_code != 200:
+		return "HTTP %d" % response_code
+	match result:
+		HTTPRequest.RESULT_CANT_RESOLVE: return "DNS 조회 실패"
+		HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR: return "보안 연결 실패"
+		HTTPRequest.RESULT_TIMEOUT: return "응답 시간 초과"
+		HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED, HTTPRequest.RESULT_CHUNKED_BODY_SIZE_MISMATCH: return "파일 크기 불일치"
+		HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN, HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR: return "파일 저장 실패"
+		_: return "연결 오류 %d" % result
 
 func mark_ready() -> void:
 	set_status(State.READY, "v%s 업데이트 준비 완료\n적용 후 다시 시작합니다." % release.version)

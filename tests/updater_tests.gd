@@ -7,6 +7,12 @@ var updater: TryUpdater
 var fixture_url := ""
 const PAYLOAD := "test update payload\n"
 
+class FixtureUpdater extends TryUpdater:
+	var manifest_endpoint: String
+	var api_endpoint: String
+	func stable_manifest_url() -> String: return manifest_endpoint
+	func feed_url() -> String: return api_endpoint
+
 func _initialize() -> void:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--fixture-url="):
@@ -179,5 +185,26 @@ func run() -> void:
 		check(updater.state == Updater.State.IDLE and updater.release.is_empty() and not FileAccess.file_exists("user://updates/test-updater.zip.part"), "Switching channel aborts HTTP and removes partial files")
 	updater.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_update_settings.cfg"))
+	if not fixture_url.is_empty():
+		var feeds := FixtureUpdater.new(true)
+		root.add_child(feeds)
+		updater = feeds
+		feeds.current_version = "0.2.0"
+		feeds.manifest_endpoint = fixture_url + "/metadata"
+		feeds.api_endpoint = fixture_url + "/unavailable"
+		feeds.check_for_updates()
+		await wait_for_request()
+		check(feeds.state == Updater.State.AVAILABLE and feeds.release.get("sha256") == selected.sha256, "Stable release download metadata works with the REST API unavailable")
+		for endpoint in ["/missing", "/malformed"]:
+			feeds.manifest_endpoint = fixture_url + endpoint
+			feeds.api_endpoint = fixture_url + "/metadata"
+			feeds.check_for_updates()
+			await wait_for_request()
+			check(feeds.state == Updater.State.AVAILABLE and not feeds.checking_manifest, "Missing or invalid release metadata falls back to the REST API: " + endpoint)
+		feeds.api_endpoint = fixture_url + "/unavailable"
+		feeds.check_for_updates()
+		await wait_for_request()
+		check(feeds.state == Updater.State.FAILED and feeds.message.contains("HTTP 403") and feeds.message.contains("확인"), "Failure identifies the update check and status code when neither feed works")
+		feeds.free()
 	print("Updater: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)

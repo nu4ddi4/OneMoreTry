@@ -19,20 +19,18 @@ const TITLE_ART = preload("res://assets/art/brass_title.png")
 const CURSOR_ART = preload("res://assets/art/brass_cursor.png")
 const DESIGN_SIZE := Vector2(960, 540)
 const DEATH_TAUNTS := [
-	"이번엔 될 줄 알았지?",
-	"해설도 방금은 할 말이 없대.",
-	"바닥이 또 이겼습니다.",
-	"함정이 이제 출석 체크도 해 줍니다.",
-	"방금 건 예고편이었죠?",
-	"게임이 사망 횟수로 새 기록 쓰는 중.",
-	"한 번만 더라며.",
-	"박수는 생략하겠습니다.",
+	"이번 시도는 여기까지.",
+	"다음 시도입니다.",
+	"부활 지점으로 돌아갑니다.",
+	"이번 시도도 집계됩니다.",
 ]
 const DEATH_MILESTONES := {
-	10: "아직 워밍업이라고 해 둘게요.",
-	50: "여기까지 오느라 수고했어요. 숫자만요.",
-	100: "세 자리 기념. 함정이 개근상을 준비했습니다.",
+	10: "다시 갈 시간입니다.",
+	50: "아직 클리어 전입니다.",
+	100: "사망 횟수가 세 자리가 됐습니다.",
 }
+const DEATH_NOTICE_DURATION := 2.2
+const DEATH_NOTICE_FADE := 0.7
 
 enum Mode { MENU, PLAYING, PAUSED, CLEAR, RECORDS }
 var mode: Mode = Mode.MENU
@@ -360,7 +358,7 @@ func _process(delta: float) -> void:
 	toast_clock = maxf(0, toast_clock - delta)
 	toast_label.visible = toast_clock > 0
 	death_notice_clock = maxf(0, death_notice_clock - delta)
-	death_notice.visible = mode == Mode.PLAYING and death_notice_clock > 0
+	layout_death_notice()
 	if mode == Mode.PAUSED or mode == Mode.RECORDS:
 		return
 	shake = move_toward(shake, 0.0, delta * 24)
@@ -436,7 +434,8 @@ func on_death(reason: String) -> void:
 	run_deaths += 1
 	records.data.deaths += 1
 	save_records()
-	show_death_notice()
+	if run_deaths % 10 == 0:
+		show_death_notice()
 	# A fall is the whole death animation, so it returns to the checkpoint sooner.
 	respawn_timer = 0.20 if reason == "fall" else 0.38
 	shake = 4.0
@@ -445,11 +444,20 @@ func on_death(reason: String) -> void:
 
 func show_death_notice() -> void:
 	var milestone := DEATH_MILESTONES.has(run_deaths)
+	var index := (floori(run_deaths / 10.0) - 1) % DEATH_TAUNTS.size()
 	death_notice_count.text = "사망 %d회" % run_deaths
-	death_notice_message.text = DEATH_MILESTONES.get(run_deaths, DEATH_TAUNTS[(run_deaths - 1) % DEATH_TAUNTS.size()])
+	death_notice_message.text = DEATH_MILESTONES.get(run_deaths, DEATH_TAUNTS[index])
 	death_notice.add_theme_stylebox_override("panel", Art.box(INK, GOLD if milestone else Art.ORANGE, 4))
-	death_notice_clock = 2.2 if milestone else 1.25
-	death_notice.show()
+	death_notice_clock = DEATH_NOTICE_DURATION
+	layout_death_notice()
+
+func layout_death_notice() -> void:
+	death_notice.visible = mode == Mode.PLAYING and death_notice_clock > 0
+	if not death_notice.visible:
+		return
+	var opacity := minf(death_notice_clock / DEATH_NOTICE_FADE, 1.0)
+	death_notice.position.y = 110 - ui.position.y - 18 * (1.0 - opacity)
+	death_notice.modulate.a = 0.94 * opacity
 
 # The traveler breaks into tumbling pixel chunks. The burst is authored per death
 # kind so a pit death is still readable in the short window before the respawn.
@@ -565,7 +573,7 @@ func layout_screen() -> void:
 	hud.position = -ui.position
 	hud.size = visible_size
 	toast_label.position.y = 64 - ui.position.y
-	death_notice.position.y = 110 - ui.position.y
+	layout_death_notice()
 	if is_instance_valid(version_label):
 		version_label.position = Vector2(65, visible_size.y - 32) - ui.position
 	if is_instance_valid(update_button):

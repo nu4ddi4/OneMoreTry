@@ -64,6 +64,8 @@ jobs:
         run: godot --headless --editor --import --quit
       - name: Physics and save regression tests
         run: godot --headless --fixed-fps 120 --script tests/run_tests.gd -- --test
+      - name: Death effects and milestone notices
+        run: godot --headless --fixed-fps 120 --script tests/death_tests.gd -- --test
       - name: Resolution, UI bounds and dialog resize regression tests
         run: godot --headless --script tests/display_tests.gd -- --test
       - name: Inspection controls, flight, room travel and record isolation
@@ -326,5 +328,9 @@ jobs:
           if [[ "$PRERELEASE" == true ]]; then
             gh release edit "$RELEASE_TAG" --draft=false --prerelease=true --latest=false
           else
+            jq --arg name "OneMoreTry-${RELEASE_TAG}-Windows-x64.zip" \
+              '{tag_name, draft: false, prerelease: false, assets: [.assets[] | select(.name == $name) | {name, size, digest}]}' \
+              /tmp/uploaded-release.json > release/OneMoreTry-update.json
+            gh release upload "$RELEASE_TAG" release/OneMoreTry-update.json --clobber
             gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
           fi
