@@ -19,16 +19,36 @@ const TITLE_ART = preload("res://assets/art/brass_title.png")
 const CURSOR_ART = preload("res://assets/art/brass_cursor.png")
 const DESIGN_SIZE := Vector2(960, 540)
 const DEATH_TAUNTS := [
-	"이번 시도는 여기까지.",
-	"다음 시도입니다.",
-	"부활 지점으로 돌아갑니다.",
-	"이번 시도도 집계됩니다.",
+	"거의 다 왔었습니다.",
+	"그쪽은 길이 아닙니다.",
+	"생각보다 빨리 돌아오셨네요.",
+	"이 구간은 어렵지 않습니다.",
+	"손이 먼저 눌렀군요.",
+	"연습 모드는 따로 없습니다.",
+	"저도 방금 건 이해하지 못했습니다.",
+	"한 번 더 하실 거죠?",
+	"방금 건 실수가 맞습니다.",
+	"실력은 늘고 있습니다. 아주 천천히.",
 ]
 const DEATH_MILESTONES := {
-	10: "다시 갈 시간입니다.",
-	50: "아직 클리어 전입니다.",
-	100: "사망 횟수가 세 자리가 됐습니다.",
+	10: "워밍업치고는 조금 길군요.",
+	20: "패턴은 이제 보이실 텐데요.",
+	30: "이쯤이면 손도 기억할 때가 됐습니다.",
+	40: "조금 전과 다른 점은 횟수뿐입니다.",
+	50: "50번입니다. 재능의 영역은 아닌 것 같습니다.",
+	60: "집중력이 문제가 아닐 수도 있습니다.",
+	70: "그래도 포기하는 쪽보단 낫습니다. 아마도요.",
+	80: "조작법은 다시 확인해 보셨습니까.",
+	90: "아무래도 여기랑 인연이 깊으시네요.",
+	100: "100번. 이제는 끈기가 아니라 고집입니다.",
+	150: "이 정도면 제작자도 슬슬 미안해집니다.",
+	200: "200번. 튜토리얼은 여기까지가 아닌데요.",
+	250: "기록은 계속 쌓이고 있습니다. 좋은 쪽은 아닙니다.",
+	300: "더 드릴 말씀이 없습니다. 계속하십시오.",
 }
+const REPEATED_DEATH_TAUNTS := ["아까도 거기였습니다.", "조금 전과 같은 실수입니다."]
+const LATE_MILESTONE_TAUNTS := ["여전히 여기 계시군요.", "기록은 계속 쌓이고 있습니다."]
+const DEATH_REPEAT_RADIUS := 32.0
 const DEATH_NOTICE_DURATION := 2.2
 const DEATH_NOTICE_FADE := 0.7
 
@@ -62,6 +82,8 @@ var death_notice: Panel
 var death_notice_count: Label
 var death_notice_message: Label
 var death_notice_clock := 0.0
+var death_streak_origin := Vector2.ZERO
+var death_streak := 0
 var new_best := false
 var test_mode := false
 var updater: TryUpdater
@@ -303,6 +325,7 @@ func start_run() -> void:
 	mode = Mode.PLAYING
 	death_notice_clock = 0
 	death_notice.hide()
+	death_streak = 0
 	toast_clock = 0
 	toast_label.hide()
 	checkpoint_index = -1
@@ -434,20 +457,36 @@ func on_death(reason: String) -> void:
 	run_deaths += 1
 	records.data.deaths += 1
 	save_records()
+	if reason != "retry":
+		if death_streak == 0 or player.position.distance_to(death_streak_origin) > DEATH_REPEAT_RADIUS:
+			death_streak_origin = player.position
+			death_streak = 0
+		death_streak += 1
+	var repeat_notice := reason != "retry" and death_streak == 3
 	if run_deaths % 10 == 0:
-		show_death_notice()
+		var message: String
+		if DEATH_MILESTONES.has(run_deaths):
+			message = DEATH_MILESTONES[run_deaths]
+		elif run_deaths % 50 == 0:
+			var index := (floori(run_deaths / 50.0) - 7) % LATE_MILESTONE_TAUNTS.size()
+			message = LATE_MILESTONE_TAUNTS[index]
+		elif repeat_notice:
+			message = REPEATED_DEATH_TAUNTS.pick_random()
+		else:
+			message = DEATH_TAUNTS.pick_random()
+		show_death_notice(message, run_deaths % 50 == 0)
+	elif repeat_notice:
+		show_death_notice(REPEATED_DEATH_TAUNTS.pick_random())
 	# A fall is the whole death animation, so it returns to the checkpoint sooner.
 	respawn_timer = 0.20 if reason == "fall" else 0.38
 	shake = 4.0
 	sound.effect("death")
 	death_burst(reason)
 
-func show_death_notice() -> void:
-	var milestone := DEATH_MILESTONES.has(run_deaths)
-	var index := (floori(run_deaths / 10.0) - 1) % DEATH_TAUNTS.size()
+func show_death_notice(message: String, major_milestone: bool = false) -> void:
 	death_notice_count.text = "사망 %d회" % run_deaths
-	death_notice_message.text = DEATH_MILESTONES.get(run_deaths, DEATH_TAUNTS[index])
-	death_notice.add_theme_stylebox_override("panel", Art.box(INK, GOLD if milestone else Art.ORANGE, 4))
+	death_notice_message.text = message
+	death_notice.add_theme_stylebox_override("panel", Art.box(INK, GOLD if major_milestone else Art.ORANGE, 4))
 	death_notice_clock = DEATH_NOTICE_DURATION
 	layout_death_notice()
 

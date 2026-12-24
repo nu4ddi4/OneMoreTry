@@ -191,6 +191,31 @@ func run() -> void:
 	check(game.death_notice.visible and game.death_notice_count.text == "사망 110회" and game.death_notice_message.text in OneMoreGame.DEATH_TAUNTS, "The ten-death cadence continues after the special milestones")
 	game.start_run()
 	check(not game.death_notice.visible and game.run_deaths == 0, "Starting a new run clears the old death notice and count")
+	var repeat_at := Vector2(600, 416)
+	for offset in [0, 8, 16, 20]:
+		game.player.respawn(repeat_at + Vector2(offset, 0))
+		game.player.die("hazard")
+		if offset == 8:
+			check(not game.death_notice.visible, "Two nearby deaths are still quiet")
+		if offset == 16:
+			check(game.death_notice_count.text == "사망 3회" and game.death_notice_message.text in OneMoreGame.REPEATED_DEATH_TAUNTS, "The third consecutive death at the same spot displays a repeat taunt")
+		if offset == 20:
+			check(game.death_notice_count.text == "사망 3회", "The fourth death at the same spot does not restart the popup")
+	await ticks(280)
+	for offset in [120, 124]:
+		game.player.respawn(repeat_at + Vector2(offset, 0))
+		game.player.die("hazard")
+	check(not game.death_notice.visible, "Moving to a different spot starts a new streak")
+	game.run_deaths = 9
+	game.player.respawn(repeat_at + Vector2(128, 0))
+	game.player.die("hazard")
+	check(game.death_notice_message.text == OneMoreGame.DEATH_MILESTONES[10], "A milestone message takes priority when the two triggers coincide")
+	for count in [20, 150, 300, 350, 400]:
+		game.run_deaths = count - 1
+		game.player.respawn(repeat_at)
+		game.player.die("hazard")
+		var expected: String = OneMoreGame.DEATH_MILESTONES.get(count, OneMoreGame.LATE_MILESTONE_TAUNTS[1 if count == 400 else 0])
+		check(game.death_notice_message.text == expected, "Death %d selects the specified milestone or late rotation" % count)
 
 	# --- inspector travel sweeps a burst that is still on screen ---
 	await fresh_run(Vector2(600, 416))
